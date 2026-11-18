@@ -1,0 +1,33 @@
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+# ==========================================
+# DATA SCHEMAS (Pydantic)
+# ==========================================
+
+# A Literal instead of a free-form str means an invalid tag such as "English"
+# is rejected by Pydantic at construction time rather than slipping through.
+LanguageVersion = Literal["OV", "OmU", "DE"]
+
+
+# OV  = original version, no subtitles
+# OmU = original version with German subtitles
+# These are the only versions we surface to the user; DE (dubbed) is dropped.
+ORIGINAL_VERSIONS: frozenset[LanguageVersion] = frozenset({"OV", "OmU"})
+
+
+# Explicit status instead of overloading an error string: routers branch on
+# this, and callers can switch on it without parsing messages.
+ScheduleStatus = Literal["ok", "unreleased", "invalid_data"]
+
+
+class CinemaShowtime(BaseModel):
+    cinema_name: str = Field(description="Name of the theater, e.g., CineStar Metropolis")
+    showtimes: list[str] = Field(description="List of times, e.g., ['17:30', '20:15']")
+    # None models a scraper that failed to pick up the tag. Validation catches
+    # it and triggers a retry, so downstream nodes can rely on a real value.
+    language_version: LanguageVersion | None = Field(
+        default=None,
+        description="OV, OmU, or DE. None if the scraper could not determine it.",
+    )

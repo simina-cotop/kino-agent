@@ -9,6 +9,7 @@ External dependencies (release lookup, listings scraper) are injected through
 """
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, TypedDict
@@ -18,36 +19,9 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
+from models import ORIGINAL_VERSIONS, CinemaShowtime, LanguageVersion, ScheduleStatus
+
 logger = logging.getLogger(__name__)
-
-
-# ==========================================
-# 1. DATA SCHEMAS (Pydantic)
-# ==========================================
-
-# A Literal instead of a free-form str means an invalid tag such as "English"
-# is rejected by Pydantic at construction time rather than slipping through.
-LanguageVersion = Literal["OV", "OmU", "DE"]
-
-# OV  = original version, no subtitles
-# OmU = original version with German subtitles
-# These are the only versions we surface to the user; DE (dubbed) is dropped.
-ORIGINAL_VERSIONS: frozenset[LanguageVersion] = frozenset({"OV", "OmU"})
-
-# Explicit status instead of overloading an error string: routers branch on
-# this, and callers can switch on it without parsing messages.
-ScheduleStatus = Literal["ok", "unreleased", "invalid_data"]
-
-
-class CinemaShowtime(BaseModel):
-    cinema_name: str = Field(description="Name of the theater, e.g., CineStar Metropolis")
-    showtimes: list[str] = Field(description="List of times, e.g., ['17:30', '20:15']")
-    # None models a scraper that failed to pick up the tag. Validation catches
-    # it and triggers a retry, so downstream nodes can rely on a real value.
-    language_version: LanguageVersion | None = Field(
-        default=None,
-        description="OV, OmU, or DE. None if the scraper could not determine it.",
-    )
 
 
 class CinemaSchedule(BaseModel):
@@ -101,6 +75,7 @@ def _build_graph(
     is_released: ReleaseChecker,
     scrape_listings: ListingsScraper,
     max_retries: int,
+    retry_backoff_s: float,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
     def check_release_date(state: AgentState) -> dict[str, CinemaSchedule]:
         movie_name = state["movie_name"]
@@ -192,10 +167,11 @@ def _build_graph(
 
 
     def prepare_retry(state: AgentState) -> dict[str, int]:
-        # Own node rather than router logic: only node return values are
-        # written back to graph state.
         retry_count = state.get("retry_count", 0) + 1
         logger.warning("[Retry]  Data invalid, retrying (retries left: %d)", max_retries - retry_count)
+        if retry_backoff_s > 0:
+            # Exponential backoff so a real site isn't hammered: 2s, 4s, 8s, ...
+            time.sleep(retry_backoff_s * 2 ** (retry_count - 1))
         return {"retry_count": retry_count}
 
     def route_after_release_check(state: AgentState) -> Literal["scrape", "end"]:
@@ -276,10 +252,11 @@ def build_kino_agent(
     is_released: ReleaseChecker,
     scrape_listings: ListingsScraper,
     max_retries: int = DEFAULT_MAX_RETRIES,
+    retry_backoff_s: float = 0.0,
 ) -> KinoAgent:
     if max_retries < 0:
         raise ValueError(f"max_retries must be >= 0, got {max_retries}")
-    graph = _build_graph(is_released, scrape_listings, max_retries)
+    graph = _build_graph(is_released, scrape_listings, max_retries, retry_backoff_s)
     return KinoAgent(graph=graph, max_retries=max_retries)
 
 # ==========================================
@@ -329,14 +306,23 @@ def _print_schedule(schedule: CinemaSchedule) -> None:
 
 
 def main() -> None:
+    from scrapers import KinoDeClient
+
     logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(message)s")
-    agent = build_kino_agent(is_released=demo_is_released, scrape_listings=FlakyDemoScraper())
+    client = KinoDeClient(city_name="Frankfurt am Main")
+    agent = build_kino_agent(
+        is_released=client.is_released,
+        scrape_listings=client.scrape_listings,
+        retry_backoff_s=2.0,  # be polite to the real site between retries
+    )
 
     print("--- Running Test 1: Active Movie ---")
-    _print_schedule(agent.find_original_screenings("Sinn und Sinnlichkeit", "Frankfurt"))
+    _print_schedule(agent.find_original_screenings("Sinn und Sinnlichkeit", "Frankfurt am Main"))
 
     print("\n--- Running Test 2: Unreleased Movie ---")
     _print_schedule(agent.find_original_screenings("Avatar 3", "Frankfurt"))
+
+
 
 
 if __name__ == "__main__":

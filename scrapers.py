@@ -1,0 +1,232 @@
+"""Real listings scraper for kino.de. Inject into build_kino_agent(scrape_listings=...)."""
+import logging
+from typing import Any
+
+import httpx
+
+from models import CinemaShowtime, LanguageVersion
+
+logger = logging.getLogger(__name__)
+
+# Order matters: "omu" must be checked before "ov" since "OmU" doesn't contain "ov",
+# but a label like "OV mit Untertiteln" should still map to OmU if it's listed first.
+_VERSION_MARKERS: tuple[tuple[str, LanguageVersion], ...] = (
+    ("omu", "OmU"),
+    ("omeu", "OmU"),       # original with English subtitles
+    ("untertitel", "OmU"),
+    ("ov", "OV"),
+    ("original", "OV"),
+)
+
+
+def parse_language_version(label: str) -> LanguageVersion | None:
+    """Map a site's free-text version label onto our Literal. None if unknown."""
+    if not label:
+        return "DE"  # treat missing/unknown as dubbed instead of None
+    lowered = label.lower()
+    for marker, version in _VERSION_MARKERS:
+        if marker in lowered:
+            return version
+    return "DE"  # a label we don't recognise as original is treated as dubbed
+
+
+class KinoDeClient:
+    """Real kino.de API client using two endpoints.
+
+    Endpoint 1: https://www.kino.de/api/cinema-program/entity
+        Returns: { "cities": [...], "cinemas": [...] }
+
+    Endpoint 2: https://kntkapi.apps.stroeermb.de/api/cinema/{spcId}/
+        Returns: { "type": "cinema", "name": "...", "movies": [...], "showtimes": [...] }
+    """
+
+    OVERVIEW_BASE_URL = "https://www.kino.de"
+    SHOWTIMES_BASE_URL = "https://kntkapi.apps.stroeermb.de"
+
+    def __init__(self, city_name: str, timeout_s: float = 10.0) -> None:
+        """Initialize client and load cinema data for the given city.
+
+        Args:
+            city_name: Name of the city (e.g., 'Frankfurt am Main'), case-insensitive
+            timeout_s: Request timeout in seconds
+
+        Raises:
+            ValueError: If city not found in the overview
+        """
+        self._city_name = city_name
+        self._timeout_s = timeout_s
+        self._client = httpx.Client(
+            timeout=timeout_s,
+            headers={"User-Agent": "kino-agent/0.1 (personal project)"},
+        )
+
+        # Fetch the overview and find cinemas for this city
+        overview = self._fetch_overview()
+        self._cinema_spc_ids = self._find_cinemas_for_city(overview, city_name)
+
+        if not self._cinema_spc_ids:
+            raise ValueError(f"City '{city_name}' not found or has no cinemas")
+
+        logger.info("Loaded %d cinema(s) for %s", len(self._cinema_spc_ids), city_name)
+
+    def _fetch_overview(self) -> dict[str, Any]:
+        """Fetch the city/cinema overview from endpoint 1."""
+        response = self._client.get(
+            f"{self.OVERVIEW_BASE_URL}/api/cinema-program/entity"
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def _find_cinemas_for_city(self, overview: dict[str, Any], city_name: str) -> dict[str, str]:
+        """Find all cinemas for a given city.
+
+        Returns a dict mapping spcId -> cinema_name.
+        """
+        wanted_city = city_name.casefold()
+
+        # Find the city entry (case-insensitive match)
+        city_entry = None
+        for city in overview.get("cities", []):
+            if city.get("name", "").casefold() == wanted_city:
+                city_entry = city
+                break
+
+        if not city_entry:
+            logger.warning("City '%s' not found in overview", city_name)
+            return {}
+
+        city_id = city_entry.get("spcId")
+        logger.info("Found city '%s' with ID %s", city_name, city_id)
+
+        # Collect all cinemas for this city
+        cinemas_dict = {}
+        for cinema in overview.get("cinemas", []):
+            if cinema.get("city") == city_name or cinema.get("city", "").casefold() == wanted_city:
+                spc_id = cinema.get("spcId")
+                name = cinema.get("name")
+                if spc_id and name:
+                    cinemas_dict[spc_id] = name
+
+        return cinemas_dict
+
+
+    # --- ReleaseChecker: Callable[[str], bool] ---
+    def is_released(self, movie_name: str) -> bool:
+        """Check if movie is released by looking for it in current showtimes.
+
+        Returns True if the movie appears in showtimes for any cinema, False otherwise.
+        """
+        wanted = movie_name.casefold()
+
+        for idx, spc_id in enumerate(self._cinema_spc_ids):
+            try:
+                cinema_data = self._fetch_cinema_showtimes(spc_id)
+
+                movies = cinema_data.get("movies", [])
+
+                for movie in movies:
+                    if movie.get("title", "").casefold() == wanted:
+                        logger.info("Movie '%s' found in cinema showtimes", movie_name)
+                        return True
+            except Exception as exc:
+                logger.debug("Error checking showtimes for cinema %s: %s", spc_id, exc)
+                continue
+
+        logger.info("Movie '%s' not found in any cinema showtimes", movie_name)
+        return False
+
+    def _fetch_cinema_showtimes(self, spc_id: str) -> dict[str, Any]:
+        """Fetch showtimes for a single cinema from endpoint 2."""
+        response = self._client.get(
+            f"{self.SHOWTIMES_BASE_URL}/api/cinema/{spc_id}/"
+        )
+        response.raise_for_status()
+        return response.json()
+
+    # --- ListingsScraper: Callable[[str, str], list[CinemaShowtime]] ---
+    def scrape_listings(self, movie_name: str, city: str) -> list[CinemaShowtime]:
+        """Scrape showtimes for a movie across all cinemas in the city.
+
+        Returns a list of CinemaShowtime objects, deduplicated by cinema/language combo.
+        """
+        wanted = movie_name.casefold()
+        listings: dict[tuple[str, LanguageVersion | None], list[str]] = {}  # (cinema, version) -> [times]
+
+        for spc_id, cinema_name in self._cinema_spc_ids.items():
+            try:
+                cinema_data = self._fetch_cinema_showtimes(spc_id)
+
+                # Find the movie in this cinema's list
+                movie_id = None
+                for movie in cinema_data.get("movies", []):
+                    if movie.get("title", "").casefold() == wanted:
+                        movie_id = movie.get("id")
+                        break
+
+                if not movie_id:
+                    continue
+
+                # Collect showtimes for this movie in this cinema
+                times_by_version: dict[LanguageVersion | None, list[str]] = {}
+
+                for showtime in cinema_data.get("showtimes", []):
+                    if showtime.get("movie", {}).get("id") == movie_id:
+                        # Extract HH:MM from ISO format
+                        showtime_str = showtime.get("showtime", "")
+                        time_part = showtime_str.split("T")[1][:5] if "T" in showtime_str else ""
+
+                        # Parse language version from the version array
+                        version_array = showtime.get("version", [])
+                        language_version = None
+                        if version_array:
+                            for ver_label in version_array:
+                                parsed = parse_language_version(ver_label)
+                                if parsed is not None:
+                                    language_version = parsed
+                                    break
+                        else:
+                            # Empty version array -> use default (which is now "DE")
+                            language_version = parse_language_version("")
+
+                        # Group by language version
+                        if time_part:
+                            if language_version not in times_by_version:
+                                times_by_version[language_version] = []
+                            times_by_version[language_version].append(time_part)
+
+                # Add to consolidated listings
+                for language_version, times in times_by_version.items():
+                    key = (cinema_name, language_version)
+                    if key not in listings:
+                        listings[key] = []
+                    listings[key].extend(times)
+
+            except Exception as exc:
+                logger.warning("Error fetching showtimes for cinema %s: %s", cinema_name, exc)
+                continue
+
+        # Convert to CinemaShowtime list with deduplicated times
+        result = [
+            CinemaShowtime(
+                cinema_name=cinema_name,
+                showtimes=sorted(set(times)),  # deduplicate and sort
+                language_version=language_version,
+            )
+            for (cinema_name, language_version), times in sorted(listings.items(), key=lambda x: (x[0][0], x[0][1] or ""))
+        ]
+
+        if result:
+            logger.info("Found %d cinema(s) with showtimes for '%s'", len(result), movie_name)
+        else:
+            logger.info("No showtimes found for '%s' in %s", movie_name, city)
+
+        return result
+
+
+def _slugify(city: str) -> str:
+    """'Frankfurt am Main' -> 'frankfurt-am-main', matching kino.de URL slugs."""
+    return (
+        city.lower()
+        .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+        .replace(" ", "-")
+    )
