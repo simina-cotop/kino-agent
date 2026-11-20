@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from city_normalizer import CityNormalizer
 from models import CinemaShowtime, LanguageVersion
 
 logger = logging.getLogger(__name__)
@@ -53,7 +54,11 @@ class KinoDeClient:
         Raises:
             ValueError: If city not found in the overview
         """
-        self._city_name = city_name
+        # Normalize city name
+        normalizer = CityNormalizer(timeout_s)
+        normalized_city = normalizer.normalize(city_name)
+
+        self._city_name = normalized_city
         self._timeout_s = timeout_s
         self._client = httpx.Client(
             timeout=timeout_s,
@@ -68,6 +73,20 @@ class KinoDeClient:
             raise ValueError(f"City '{city_name}' not found or has no cinemas")
 
         logger.info("Loaded %d cinema(s) for %s", len(self._cinema_spc_ids), city_name)
+
+        # Cache available German titles from all cinemas for fuzzy matching
+        self._all_available_titles = self._extract_all_titles()
+
+
+    def _extract_all_titles(self) -> list[str]:
+        """Get all movie titles currently showing in this city."""
+        titles = set()
+        for spc_id in self._cinema_spc_ids:
+            cinema_data = self._fetch_cinema_showtimes(spc_id)
+            for movie in cinema_data.get("movies", []):
+                titles.add(movie.get("title"))
+        return list(titles)
+
 
     def _fetch_overview(self) -> dict[str, Any]:
         """Fetch the city/cinema overview from endpoint 1."""
@@ -116,12 +135,22 @@ class KinoDeClient:
 
         Returns True if the movie appears in showtimes for any cinema, False otherwise.
         """
+        from title_resolver import TitleResolver
+
+        # Resolve the title first (English → German, handle typos)
+        try:
+            resolver = TitleResolver()
+            movie_name = resolver.resolve_title(movie_name, self._all_available_titles)
+            logger.info("Resolved movie title to: %s", movie_name)
+        except ValueError as exc:
+            logger.warning("Could not resolve title: %s", exc)
+            # Continue with original input if resolution fails
+
         wanted = movie_name.casefold()
 
         for idx, spc_id in enumerate(self._cinema_spc_ids):
             try:
                 cinema_data = self._fetch_cinema_showtimes(spc_id)
-
                 movies = cinema_data.get("movies", [])
 
                 for movie in movies:
@@ -149,6 +178,18 @@ class KinoDeClient:
 
         Returns a list of CinemaShowtime objects, deduplicated by cinema/language combo.
         """
+        from title_resolver import TitleResolver
+
+        # Resolve the title (English → German, handle typos)
+        try:
+            resolver = TitleResolver()
+            resolved_title = resolver.resolve_title(movie_name, self._all_available_titles)
+            logger.info("Resolved '%s' to '%s'", movie_name, resolved_title)
+            movie_name = resolved_title
+        except ValueError as exc:
+            logger.warning("Could not resolve title '%s': %s", movie_name, exc)
+            # Continue with original input if resolution fails
+
         wanted = movie_name.casefold()
         listings: dict[tuple[str, LanguageVersion | None], list[str]] = {}  # (cinema, version) -> [times]
 

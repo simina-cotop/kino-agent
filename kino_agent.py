@@ -317,9 +317,12 @@ def main() -> None:
     )
 
     print("--- Running Test 1: Active Movie ---")
-    _print_schedule(agent.find_original_screenings("Sinn und Sinnlichkeit", "Frankfurt am Main"))
+    _print_schedule(agent.find_original_screenings("Sense and Sensibility", "FRANKFURT"))
 
-    print("\n--- Running Test 2: Unreleased Movie ---")
+    print("--- Running Test 2: Active Movie ---")
+    _print_schedule(agent.find_original_screenings("Klara and the Sun", "mainz"))
+
+    print("\n--- Running Test 3: Unreleased Movie ---")
     _print_schedule(agent.find_original_screenings("Avatar 3", "Frankfurt"))
 
 
