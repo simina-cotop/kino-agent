@@ -31,3 +31,7 @@ class CinemaShowtime(BaseModel):
         default=None,
         description="OV, OmU, or DE. None if the scraper could not determine it.",
     )
+    cinema_url: str | None = Field(
+        default=None,
+        description="URL to the cinema's kino.de page",
+    )

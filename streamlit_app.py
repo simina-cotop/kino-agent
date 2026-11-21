@@ -20,14 +20,13 @@ logger = logging.getLogger(__name__)
 
 # Page configuration
 st.set_page_config(
-    page_title="🎬 OV/OmU Cinema Finder",
-    page_icon="🎬",
+    page_title="OV/OmU Cinema Finder",
+    page_icon="\U0001F3AC",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-st.title("🎬 OV/OmU Cinema Finder")
-st.markdown("Find original-version (OV / OmU) cinema showtimes across German cities.")
+st.title("\U0001F3AC OV/OmU Cinema Finder")
 
 
 @st.cache_resource
@@ -54,8 +53,8 @@ def search_movie_in_city(city: str, movie_title: str) -> Optional[CinemaSchedule
         )
         return agent.find_original_screenings(movie_title, city)
     except ValueError as e:
-            logger.error(f"Error searching for '{movie_title}' in {city}: {e}")
-            return None
+        logger.error(f"Error searching for '{movie_title}' in {city}: {e}")
+        return None
     except RuntimeError as e:
         logger.error(f"Agent error for '{movie_title}' in {city}: {e}")
         return None
@@ -71,17 +70,20 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
         st.info(f"**{city}**: No OV/OmU screenings found for '{schedule.movie_name}'")
         return
 
-    st.subheader(f"📍 {city}")
+    st.subheader(f"\U0001F4CD {city}")
 
     for listing in schedule.listings:
         with st.container(border=True):
             col1, col2, col3 = st.columns([2, 1, 2])
 
             with col1:
-                st.markdown(f"**{listing.cinema_name}**")
+                if listing.cinema_url:
+                    st.markdown(f"**[{listing.cinema_name}]({listing.cinema_url})**")
+                else:
+                    st.markdown(f"**{listing.cinema_name}**")
 
             with col2:
-                version_badge = "🔤 OV" if listing.language_version == "OV" else "📝 OmU"
+                version_badge = "\U0001F3A5 OV" if listing.language_version == "OV" else "\U0001F4C4 OmU"
                 st.markdown(version_badge)
 
             with col3:
@@ -139,7 +141,7 @@ with st.sidebar:
         selected_cities = []
 
     search_button = st.button(
-        "Search Showtimes", type="primary", use_container_width=True
+        "\U0001F50D Search Showtimes", type="primary", use_container_width=True
     )
 
 # Main content area
@@ -207,11 +209,12 @@ if search_button:
 
             if errors:
                 st.markdown("---")
-                with st.expander("⚠️ Errors"):
+                with st.expander("\U000026A0 Errors"):
                     for error in errors:
                         st.write(f"- {error}")
 
 else:
+    st.markdown("Find original-version (OV / OmU) cinema showtimes across German cities.")
     st.markdown(
         """
     ### How to use:

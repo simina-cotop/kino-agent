@@ -77,6 +77,20 @@ class KinoDeClient:
         # Cache available German titles from all cinemas for fuzzy matching
         self._all_available_titles = self._extract_all_titles()
 
+        # Store cinema URLs along with names
+        self._cinema_urls = self._extract_cinema_urls(overview)
+
+    def _extract_cinema_urls(self, overview: dict[str, Any]) -> dict[str, str]:
+        """Extract cinema URLs. Returns dict mapping spc_id -> url."""
+        cinema_urls = {}
+        for cinema in overview.get("cinemas", []):
+            spc_id = cinema.get("spcId")
+            url = cinema.get("url")  # Check if API provides this
+            if spc_id and url:
+                cinema_urls[spc_id] = url
+
+        return cinema_urls
+
 
     def _extract_all_titles(self) -> list[str]:
         """Get all movie titles currently showing in this city."""
@@ -191,7 +205,8 @@ class KinoDeClient:
             # Continue with original input if resolution fails
 
         wanted = movie_name.casefold()
-        listings: dict[tuple[str, LanguageVersion | None], list[str]] = {}  # (cinema, version) -> [times]
+        # Now key includes spc_id for URL lookup
+        listings: dict[tuple[str, str, LanguageVersion | None], list[str]] = {}  # (spc_id, cinema, version) -> [times]
 
         for spc_id, cinema_name in self._cinema_spc_ids.items():
             try:
@@ -237,12 +252,12 @@ class KinoDeClient:
 
                 # Add to consolidated listings
                 for language_version, times in times_by_version.items():
-                    key = (cinema_name, language_version)
+                    key = (spc_id, cinema_name, language_version)  # Include spc_id in key
                     if key not in listings:
                         listings[key] = []
                     listings[key].extend(times)
 
-            except Exception as exc:
+            except (ValueError, RuntimeError) as exc:
                 logger.warning("Error fetching showtimes for cinema %s: %s", cinema_name, exc)
                 continue
 
@@ -252,14 +267,12 @@ class KinoDeClient:
                 cinema_name=cinema_name,
                 showtimes=sorted(set(times)),  # deduplicate and sort
                 language_version=language_version,
+                cinema_url=self._cinema_urls.get(spc_id),  # Add URL from mapping
             )
-            for (cinema_name, language_version), times in sorted(listings.items(), key=lambda x: (x[0][0], x[0][1] or ""))
+            for (spc_id, cinema_name, language_version), times in sorted(
+                listings.items(), key=lambda x: (x[0][1], x[0][2] or "")
+            )
         ]
-
-        if result:
-            logger.info("Found %d cinema(s) with showtimes for '%s'", len(result), movie_name)
-        else:
-            logger.info("No showtimes found for '%s' in %s", movie_name, city)
 
         return result
 
