@@ -35,3 +35,11 @@ class CinemaShowtime(BaseModel):
         default=None,
         description="URL to the cinema's kino.de page",
     )
+    dates: list[str] = Field(
+        default_factory=list,
+        description="List of dates when showtimes are available, e.g., ['2026-11-21', '2026-11-22']",
+    )
+    showtimes_by_date: dict[str, list[str]] = Field(
+        default_factory=dict,
+        description="Map of date -> list of times, e.g., {'2026-11-21': ['17:00', '19:30']}",
+    )

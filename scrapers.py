@@ -1,6 +1,8 @@
 """Real listings scraper for kino.de. Inject into build_kino_agent(scrape_listings=...)."""
 import logging
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -206,7 +208,7 @@ class KinoDeClient:
 
         wanted = movie_name.casefold()
         # Now key includes spc_id for URL lookup
-        listings: dict[tuple[str, str, LanguageVersion | None], list[str]] = {}  # (spc_id, cinema, version) -> [times]
+        listings: dict[tuple[str, str, LanguageVersion | None], list[str]] = {}   # (spc_id, cinema, version) -> {date -> [times]}
 
         for spc_id, cinema_name in self._cinema_spc_ids.items():
             try:
@@ -223,13 +225,27 @@ class KinoDeClient:
                     continue
 
                 # Collect showtimes for this movie in this cinema
-                times_by_version: dict[LanguageVersion | None, list[str]] = {}
+                times_by_version: dict[LanguageVersion | None, dict[str, list[str]]] = {}  # version -> {date -> [times]}
 
                 for showtime in cinema_data.get("showtimes", []):
                     if showtime.get("movie", {}).get("id") == movie_id:
-                        # Extract HH:MM from ISO format
+
+                        # Parse ISO format and convert to German timezone
                         showtime_str = showtime.get("showtime", "")
-                        time_part = showtime_str.split("T")[1][:5] if "T" in showtime_str else ""
+                        date_part = ""
+                        time_part = ""
+
+                        if showtime_str:
+                            try:
+                                # Parse ISO datetime (e.g., "2026-11-18T12:15:00Z")
+                                dt = datetime.fromisoformat(showtime_str.replace("Z", "+00:00"))
+                                # Convert to German timezone
+                                german_tz = ZoneInfo("Europe/Berlin")
+                                dt_german = dt.astimezone(german_tz)
+                                date_part = dt_german.strftime("%Y-%m-%d")
+                                time_part = dt_german.strftime("%H:%M")
+                            except ValueError:
+                                continue
 
                         # Parse language version from the version array
                         version_array = showtime.get("version", [])
@@ -245,17 +261,22 @@ class KinoDeClient:
                             language_version = parse_language_version("")
 
                         # Group by language version
-                        if time_part:
+                        if time_part and date_part:
                             if language_version not in times_by_version:
-                                times_by_version[language_version] = []
-                            times_by_version[language_version].append(time_part)
+                                times_by_version[language_version] = {}
+                            if date_part not in times_by_version[language_version]:
+                                times_by_version[language_version][date_part] = []
+                            times_by_version[language_version][date_part].append(time_part)
 
                 # Add to consolidated listings
-                for language_version, times in times_by_version.items():
-                    key = (spc_id, cinema_name, language_version)  # Include spc_id in key
+                for language_version, dates_dict in times_by_version.items():
+                    key = (spc_id, cinema_name, language_version)
                     if key not in listings:
-                        listings[key] = []
-                    listings[key].extend(times)
+                        listings[key] = {}
+                    for date, times in dates_dict.items():
+                        if date not in listings[key]:
+                            listings[key][date] = []
+                        listings[key][date].extend(times)
 
             except (ValueError, RuntimeError) as exc:
                 logger.warning("Error fetching showtimes for cinema %s: %s", cinema_name, exc)
@@ -265,9 +286,11 @@ class KinoDeClient:
         result = [
             CinemaShowtime(
                 cinema_name=cinema_name,
-                showtimes=sorted(set(times)),  # deduplicate and sort
+                showtimes=sorted(set(times)) if times else [],
                 language_version=language_version,
                 cinema_url=self._cinema_urls.get(spc_id),  # Add URL from mapping
+                dates=sorted(dates_dict.keys()),
+                showtimes_by_date={date: sorted(set(times)) for date, times in dates_dict.items()},
             )
             for (spc_id, cinema_name, language_version), times in sorted(
                 listings.items(), key=lambda x: (x[0][1], x[0][2] or "")

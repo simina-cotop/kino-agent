@@ -6,7 +6,9 @@ and view OV/OmU (original-version) cinema showtimes.
 
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import streamlit as st
 
@@ -87,8 +89,25 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
                 st.markdown(version_badge)
 
             with col3:
-                times_str = ", ".join(listing.showtimes)
-                st.code(times_str, language="text")
+                # Group showtimes by date
+                if listing.showtimes_by_date:
+                    for date_str, times in sorted(listing.showtimes_by_date.items()):
+                        # Check if date is in past or future
+                        date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
+                        german_tz = ZoneInfo("Europe/Berlin")
+                        today = datetime.now(german_tz).date()
+
+                        if date_obj < today:
+                            status = " (Past)"
+                            times_str = ", ".join(sorted(times))
+                            st.caption(f"{date_str}{status}: {times_str}")
+                        else:
+                            status = " (Upcoming)" if date_obj > today else " (Today)"
+                            times_str = ", ".join(sorted(times))
+                            st.code(f"{date_str}{status}: {times_str}", language="text")
+                else:
+                    times_str = ", ".join(listing.showtimes)
+                    st.code(times_str, language="text")
 
 
 # Main UI
@@ -202,7 +221,7 @@ if search_button:
                         display_schedule(ok_results[city], city)
 
                 if other_results:
-                    st.markdown("---")
+                    #st.markdown("---")
                     st.subheader("Other Cities")
                     for city in sorted(other_results.keys()):
                         display_schedule(other_results[city], city)
