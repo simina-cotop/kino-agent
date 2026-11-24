@@ -147,9 +147,9 @@ with st.sidebar:
 # Main content area
 if search_button:
     if not movie_title:
-        st.error("❌ Please enter a movie title")
+        st.error("\U0001F6AB Please enter a movie title")
     elif not selected_cities:
-        st.error("❌ Please select at least one city")
+        st.error("\U0001F6AB Please select at least one city")
     else:
     #     st.markdown("---")
 
@@ -188,7 +188,7 @@ if search_button:
         st.subheader(f"Results for '{movie_title}'")
 
         if not results and errors:
-            st.error("❌ Could not retrieve results from any city")
+            st.error("\U0001F6AB Could not retrieve results from any city")
             for error in errors:
                 st.write(f"- {error}")
         else:
@@ -197,7 +197,7 @@ if search_button:
                 other_results = {k: v for k, v in results.items() if v.status != "ok"}
 
                 if ok_results:
-                    st.success(f" Found showtimes in {len(ok_results)} city/cities")
+                    st.success(f"\U00002705 Found showtimes in {len(ok_results)} city/cities")
                     for city in sorted(ok_results.keys()):
                         display_schedule(ok_results[city], city)
 
