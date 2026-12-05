@@ -208,7 +208,7 @@ class KinoDeClient:
 
         wanted = movie_name.casefold()
         # Now key includes spc_id for URL lookup
-        listings: dict[tuple[str, str, LanguageVersion | None], list[str]] = {}   # (spc_id, cinema, version) -> {date -> [times]}
+        listings: dict[tuple[str, str, LanguageVersion | None], dict[str, list[str]]] = {}   # (spc_id, cinema, version) -> {date -> [times]}
 
         for spc_id, cinema_name in self._cinema_spc_ids.items():
             try:
@@ -286,24 +286,15 @@ class KinoDeClient:
         result = [
             CinemaShowtime(
                 cinema_name=cinema_name,
-                showtimes=sorted(set(times)) if times else [],
+                showtimes=sorted({t for times_list in dates_dict.values() for t in times_list}),
                 language_version=language_version,
-                cinema_url=self._cinema_urls.get(spc_id),  # Add URL from mapping
+                cinema_url=self._cinema_urls.get(spc_id),
                 dates=sorted(dates_dict.keys()),
                 showtimes_by_date={date: sorted(set(times)) for date, times in dates_dict.items()},
             )
-            for (spc_id, cinema_name, language_version), times in sorted(
+            for (spc_id, cinema_name, language_version), dates_dict in sorted(
                 listings.items(), key=lambda x: (x[0][1], x[0][2] or "")
             )
         ]
 
         return result
-
-
-def _slugify(city: str) -> str:
-    """'Frankfurt am Main' -> 'frankfurt-am-main', matching kino.de URL slugs."""
-    return (
-        city.lower()
-        .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
-        .replace(" ", "-")
-    )

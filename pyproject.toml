@@ -1,7 +1,7 @@
 [project]
 name = "kino-agent"
 version = "0.1.0"
-description = "Add your description here"
+description = "Find original-version (OV/OmU) cinema showtimes across German cities"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -11,6 +11,7 @@ dependencies = [
     "langgraph>=1.2.20",
     "pydantic>=2.14.3",
     "streamlit>=1.28.0",
+    "python-dotenv>=1.0.0",
 ]
 
 [dependency-groups]

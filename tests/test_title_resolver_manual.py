@@ -1,11 +1,14 @@
 import os
 import sys
 
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
+
+
 # Add parent directory to path so we can import from project root
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-# Don't hardcode — read from environment
-os.environ.setdefault("TMDB_API_KEY", "")  # Will use env var if set, empty string if not
 
 from title_resolver import TitleResolver
 

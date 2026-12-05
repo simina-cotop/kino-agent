@@ -6,7 +6,7 @@ and view OV/OmU (original-version) cinema showtimes.
 
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -170,8 +170,6 @@ if search_button:
     elif not selected_cities:
         st.error("\U0001F6AB Please select at least one city")
     else:
-    #     st.markdown("---")
-
         progress_bar = st.progress(0)
         status_text = st.empty()
 
@@ -203,7 +201,6 @@ if search_button:
         progress_bar.empty()
         status_text.empty()
 
-        #st.markdown("---")
         st.subheader(f"Results for '{movie_title}'")
 
         if not results and errors:
@@ -221,7 +218,6 @@ if search_button:
                         display_schedule(ok_results[city], city)
 
                 if other_results:
-                    #st.markdown("---")
                     st.subheader("Other Cities")
                     for city in sorted(other_results.keys()):
                         display_schedule(other_results[city], city)

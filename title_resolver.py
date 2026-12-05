@@ -1,6 +1,6 @@
 import logging
 import os
-# Sense and sensibiltiy
+
 logger = logging.getLogger(__name__)
 
 class TitleResolver:
