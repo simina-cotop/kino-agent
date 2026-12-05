@@ -93,7 +93,6 @@ def _build_graph(
             )
         }
 
-
     def scrape(state: AgentState) -> dict[str, CinemaSchedule]:
         movie_name = state["movie_name"]
         city = state["city"]
@@ -113,8 +112,11 @@ def _build_graph(
                 )
             }
 
-        return {"schedule": CinemaSchedule(movie_name=movie_name, city=city, listings=listings)}
-
+        return {
+            "schedule": CinemaSchedule(
+                movie_name=movie_name, city=city, listings=listings
+            )
+        }
 
     def validate(state: AgentState) -> dict[str, CinemaSchedule]:
         logger.info("[Node 3] Validating data integrity")
@@ -136,7 +138,9 @@ def _build_graph(
         if schedule.status == "invalid_data":
             return {}
 
-        missing = [l.cinema_name for l in schedule.listings if l.language_version is None]
+        missing = [
+            l.cinema_name for l in schedule.listings if l.language_version is None
+        ]
         if missing:
             logger.warning("[Node 3] Missing language tag at: %s", ", ".join(missing))
             # model_copy keeps the node pure: never mutate the object already in state.
@@ -165,10 +169,12 @@ def _build_graph(
         )
         return {"schedule": schedule.model_copy(update={"listings": kept})}
 
-
     def prepare_retry(state: AgentState) -> dict[str, int]:
         retry_count = state.get("retry_count", 0) + 1
-        logger.warning("[Retry]  Data invalid, retrying (retries left: %d)", max_retries - retry_count)
+        logger.warning(
+            "[Retry]  Data invalid, retrying (retries left: %d)",
+            max_retries - retry_count,
+        )
         if retry_backoff_s > 0:
             # Exponential backoff so a real site isn't hammered: 2s, 4s, 8s, ...
             time.sleep(retry_backoff_s * 2 ** (retry_count - 1))
@@ -218,7 +224,6 @@ def _build_graph(
     return builder.compile()
 
 
-
 # ==========================================
 # 4. PUBLIC API
 # ==========================================
@@ -232,7 +237,9 @@ class KinoAgent:
     max_retries: int
 
     def find_original_screenings(self, movie_name: str, city: str) -> CinemaSchedule:
-        config: RunnableConfig = {"recursion_limit": recursion_limit_for(self.max_retries)}
+        config: RunnableConfig = {
+            "recursion_limit": recursion_limit_for(self.max_retries)
+        }
         initial_state: AgentState = {
             "movie_name": movie_name,
             "city": city,
@@ -258,6 +265,7 @@ def build_kino_agent(
         raise ValueError(f"max_retries must be >= 0, got {max_retries}")
     graph = _build_graph(is_released, scrape_listings, max_retries, retry_backoff_s)
     return KinoAgent(graph=graph, max_retries=max_retries)
+
 
 # ==========================================
 # 5. DEMO STAND-INS
@@ -285,9 +293,19 @@ class FlakyDemoScraper:
         self.calls += 1
         cinestar_version: LanguageVersion | None = "DE" if self.calls > 1 else None
         return [
-            CinemaShowtime(cinema_name="Astor Film Lounge", showtimes=["20:00"], language_version="OmU"),
-            CinemaShowtime(cinema_name="Harmonie", showtimes=["18:45"], language_version="OV"),
-            CinemaShowtime(cinema_name="CineStar", showtimes=["17:15"], language_version=cinestar_version),
+            CinemaShowtime(
+                cinema_name="Astor Film Lounge",
+                showtimes=["20:00"],
+                language_version="OmU",
+            ),
+            CinemaShowtime(
+                cinema_name="Harmonie", showtimes=["18:45"], language_version="OV"
+            ),
+            CinemaShowtime(
+                cinema_name="CineStar",
+                showtimes=["17:15"],
+                language_version=cinestar_version,
+            ),
         ]
 
 
@@ -297,12 +315,18 @@ def _print_schedule(schedule: CinemaSchedule) -> None:
         return
 
     if not schedule.listings:
-        print(f"No OV/OmU screenings of '{schedule.movie_name}' found in {schedule.city}.")
+        print(
+            f"No OV/OmU screenings of '{schedule.movie_name}' found in {schedule.city}."
+        )
         return
 
-    print(f"\nOriginal-version screenings of '{schedule.movie_name}' in {schedule.city}:")
+    print(
+        f"\nOriginal-version screenings of '{schedule.movie_name}' in {schedule.city}:"
+    )
     for listing in schedule.listings:
-        print(f"- {listing.cinema_name}: {', '.join(listing.showtimes)} ({listing.language_version})")
+        print(
+            f"- {listing.cinema_name}: {', '.join(listing.showtimes)} ({listing.language_version})"
+        )
 
 
 def main() -> None:
@@ -317,15 +341,15 @@ def main() -> None:
     )
 
     print("--- Running Test 1: Active Movie ---")
-    _print_schedule(agent.find_original_screenings("Sense and Sensibility", "FRANKFURT"))
+    _print_schedule(
+        agent.find_original_screenings("Sense and Sensibility", "FRANKFURT")
+    )
 
     print("--- Running Test 2: Active Movie ---")
     _print_schedule(agent.find_original_screenings("Klara and the Sun", "mainz"))
 
     print("\n--- Running Test 3: Unreleased Movie ---")
     _print_schedule(agent.find_original_screenings("Avatar 3", "Frankfurt"))
-
-
 
 
 if __name__ == "__main__":

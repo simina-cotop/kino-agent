@@ -1,10 +1,12 @@
 """Normalize user city input to official kino.de city names."""
+
 import logging
 from difflib import get_close_matches
 
 import httpx
 
 logger = logging.getLogger(__name__)
+
 
 class CityNormalizer:
     """Maps user input to official city names from kino.de."""
@@ -17,7 +19,9 @@ class CityNormalizer:
             timeout=timeout_s,
             headers={"User-Agent": "kino-agent/0.1 (personal project)"},
         )
-        self._cities: dict[str, str] | None = None  # maps lowercase name → official name
+        self._cities: dict[str, str] | None = (
+            None  # maps lowercase name → official name
+        )
 
     def _fetch_cities(self) -> dict[str, str]:
         """Fetch all cities from kino.de and return name mapping."""
@@ -63,4 +67,6 @@ class CityNormalizer:
         if matches:
             return cities[matches[0]]
 
-        raise ValueError(f"City '{user_input}' not found. Available cities: {', '.join(sorted(cities.values())[:10])}...")
+        raise ValueError(
+            f"City '{user_input}' not found. Available cities: {', '.join(sorted(cities.values())[:10])}..."
+        )

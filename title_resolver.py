@@ -3,6 +3,7 @@ import os
 
 logger = logging.getLogger(__name__)
 
+
 class TitleResolver:
     def __init__(self):
         self.tmdb_api_key = os.getenv("TMDB_API_KEY")
@@ -46,6 +47,7 @@ class TitleResolver:
             Best match if found, None otherwise
         """
         from difflib import get_close_matches
+
         matches = get_close_matches(user_input, candidates, n=1, cutoff=0.6)
         return matches[0] if matches else None
 
@@ -57,7 +59,7 @@ class TitleResolver:
         """
         import httpx
 
-        params={
+        params = {
             "query": english_title,
             "language": "de",
             "api_key": self.tmdb_api_key,  # Add API key to params instead

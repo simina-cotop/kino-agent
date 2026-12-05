@@ -4,7 +4,9 @@ from kino_agent import CinemaShowtime, build_kino_agent
 
 
 def _listing(name: str, version: str | None) -> CinemaShowtime:
-    return CinemaShowtime(cinema_name=name, showtimes=["20:00"], language_version=version)  # type: ignore[arg-type]
+    return CinemaShowtime(
+        cinema_name=name, showtimes=["20:00"], language_version=version
+    )  # type: ignore[arg-type]
 
 
 class RecordingScraper:
@@ -36,9 +38,15 @@ def never_released(_: str) -> bool:
 def test_retries_once_then_filters_to_original_versions() -> None:
     scraper = RecordingScraper(
         [_listing("Astor", "OmU"), _listing("CineStar", None)],
-        [_listing("Astor", "OmU"), _listing("Harmonie", "OV"), _listing("CineStar", "DE")],
+        [
+            _listing("Astor", "OmU"),
+            _listing("Harmonie", "OV"),
+            _listing("CineStar", "DE"),
+        ],
     )
-    agent = build_kino_agent(is_released=always_released, scrape_listings=scraper, max_retries=2)
+    agent = build_kino_agent(
+        is_released=always_released, scrape_listings=scraper, max_retries=2
+    )
 
     schedule = agent.find_original_screenings("Dune", "Berlin")
 
@@ -50,7 +58,9 @@ def test_retries_once_then_filters_to_original_versions() -> None:
 
 def test_gives_up_after_max_retries() -> None:
     scraper = RecordingScraper([_listing("CineStar", None)])
-    agent = build_kino_agent(is_released=always_released, scrape_listings=scraper, max_retries=2)
+    agent = build_kino_agent(
+        is_released=always_released, scrape_listings=scraper, max_retries=2
+    )
 
     schedule = agent.find_original_screenings("Dune", "Berlin")
 
@@ -92,7 +102,9 @@ def test_scraper_exception_is_retried() -> None:
 
 def test_zero_retries_fails_fast() -> None:
     scraper = RecordingScraper([_listing("CineStar", None)])
-    agent = build_kino_agent(is_released=always_released, scrape_listings=scraper, max_retries=0)
+    agent = build_kino_agent(
+        is_released=always_released, scrape_listings=scraper, max_retries=0
+    )
 
     schedule = agent.find_original_screenings("Dune", "Berlin")
 
@@ -102,13 +114,19 @@ def test_zero_retries_fails_fast() -> None:
 
 def test_negative_max_retries_rejected() -> None:
     with pytest.raises(ValueError):
-        build_kino_agent(is_released=always_released, scrape_listings=RecordingScraper([]), max_retries=-1)
+        build_kino_agent(
+            is_released=always_released,
+            scrape_listings=RecordingScraper([]),
+            max_retries=-1,
+        )
 
 
 def test_recursion_limit_covers_worst_case() -> None:
     # Exhausting a larger retry budget must terminate cleanly, not raise GraphRecursionError.
     scraper = RecordingScraper([_listing("CineStar", None)])
-    agent = build_kino_agent(is_released=always_released, scrape_listings=scraper, max_retries=5)
+    agent = build_kino_agent(
+        is_released=always_released, scrape_listings=scraper, max_retries=5
+    )
 
     schedule = agent.find_original_screenings("Dune", "Berlin")
 

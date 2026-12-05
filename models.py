@@ -23,7 +23,9 @@ ScheduleStatus = Literal["ok", "unreleased", "invalid_data"]
 
 
 class CinemaShowtime(BaseModel):
-    cinema_name: str = Field(description="Name of the theater, e.g., CineStar Metropolis")
+    cinema_name: str = Field(
+        description="Name of the theater, e.g., CineStar Metropolis"
+    )
     showtimes: list[str] = Field(description="List of times, e.g., ['17:30', '20:15']")
     # None models a scraper that failed to pick up the tag. Validation catches
     # it and triggers a retry, so downstream nodes can rely on a real value.

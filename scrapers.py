@@ -1,4 +1,5 @@
 """Real listings scraper for kino.de. Inject into build_kino_agent(scrape_listings=...)."""
+
 import logging
 from datetime import datetime
 from typing import Any
@@ -15,7 +16,7 @@ logger = logging.getLogger(__name__)
 # but a label like "OV mit Untertiteln" should still map to OmU if it's listed first.
 _VERSION_MARKERS: tuple[tuple[str, LanguageVersion], ...] = (
     ("omu", "OmU"),
-    ("omeu", "OmU"),       # original with English subtitles
+    ("omeu", "OmU"),  # original with English subtitles
     ("untertitel", "OmU"),
     ("ov", "OV"),
     ("original", "OV"),
@@ -93,7 +94,6 @@ class KinoDeClient:
 
         return cinema_urls
 
-
     def _extract_all_titles(self) -> list[str]:
         """Get all movie titles currently showing in this city."""
         titles = set()
@@ -103,7 +103,6 @@ class KinoDeClient:
                 titles.add(movie.get("title"))
         return list(titles)
 
-
     def _fetch_overview(self) -> dict[str, Any]:
         """Fetch the city/cinema overview from endpoint 1."""
         response = self._client.get(
@@ -112,7 +111,9 @@ class KinoDeClient:
         response.raise_for_status()
         return response.json()
 
-    def _find_cinemas_for_city(self, overview: dict[str, Any], city_name: str) -> dict[str, str]:
+    def _find_cinemas_for_city(
+        self, overview: dict[str, Any], city_name: str
+    ) -> dict[str, str]:
         """Find all cinemas for a given city.
 
         Returns a dict mapping spcId -> cinema_name.
@@ -136,14 +137,16 @@ class KinoDeClient:
         # Collect all cinemas for this city
         cinemas_dict = {}
         for cinema in overview.get("cinemas", []):
-            if cinema.get("city") == city_name or cinema.get("city", "").casefold() == wanted_city:
+            if (
+                cinema.get("city") == city_name
+                or cinema.get("city", "").casefold() == wanted_city
+            ):
                 spc_id = cinema.get("spcId")
                 name = cinema.get("name")
                 if spc_id and name:
                     cinemas_dict[spc_id] = name
 
         return cinemas_dict
-
 
     # --- ReleaseChecker: Callable[[str], bool] ---
     def is_released(self, movie_name: str) -> bool:
@@ -182,9 +185,7 @@ class KinoDeClient:
 
     def _fetch_cinema_showtimes(self, spc_id: str) -> dict[str, Any]:
         """Fetch showtimes for a single cinema from endpoint 2."""
-        response = self._client.get(
-            f"{self.SHOWTIMES_BASE_URL}/api/cinema/{spc_id}/"
-        )
+        response = self._client.get(f"{self.SHOWTIMES_BASE_URL}/api/cinema/{spc_id}/")
         response.raise_for_status()
         return response.json()
 
@@ -199,7 +200,9 @@ class KinoDeClient:
         # Resolve the title (English → German, handle typos)
         try:
             resolver = TitleResolver()
-            resolved_title = resolver.resolve_title(movie_name, self._all_available_titles)
+            resolved_title = resolver.resolve_title(
+                movie_name, self._all_available_titles
+            )
             logger.info("Resolved '%s' to '%s'", movie_name, resolved_title)
             movie_name = resolved_title
         except ValueError as exc:
@@ -208,7 +211,9 @@ class KinoDeClient:
 
         wanted = movie_name.casefold()
         # Now key includes spc_id for URL lookup
-        listings: dict[tuple[str, str, LanguageVersion | None], dict[str, list[str]]] = {}   # (spc_id, cinema, version) -> {date -> [times]}
+        listings: dict[
+            tuple[str, str, LanguageVersion | None], dict[str, list[str]]
+        ] = {}  # (spc_id, cinema, version) -> {date -> [times]}
 
         for spc_id, cinema_name in self._cinema_spc_ids.items():
             try:
@@ -225,11 +230,12 @@ class KinoDeClient:
                     continue
 
                 # Collect showtimes for this movie in this cinema
-                times_by_version: dict[LanguageVersion | None, dict[str, list[str]]] = {}  # version -> {date -> [times]}
+                times_by_version: dict[
+                    LanguageVersion | None, dict[str, list[str]]
+                ] = {}  # version -> {date -> [times]}
 
                 for showtime in cinema_data.get("showtimes", []):
                     if showtime.get("movie", {}).get("id") == movie_id:
-
                         # Parse ISO format and convert to German timezone
                         showtime_str = showtime.get("showtime", "")
                         date_part = ""
@@ -238,7 +244,9 @@ class KinoDeClient:
                         if showtime_str:
                             try:
                                 # Parse ISO datetime (e.g., "2026-11-18T12:15:00Z")
-                                dt = datetime.fromisoformat(showtime_str.replace("Z", "+00:00"))
+                                dt = datetime.fromisoformat(
+                                    showtime_str.replace("Z", "+00:00")
+                                )
                                 # Convert to German timezone
                                 german_tz = ZoneInfo("Europe/Berlin")
                                 dt_german = dt.astimezone(german_tz)
@@ -266,7 +274,9 @@ class KinoDeClient:
                                 times_by_version[language_version] = {}
                             if date_part not in times_by_version[language_version]:
                                 times_by_version[language_version][date_part] = []
-                            times_by_version[language_version][date_part].append(time_part)
+                            times_by_version[language_version][date_part].append(
+                                time_part
+                            )
 
                 # Add to consolidated listings
                 for language_version, dates_dict in times_by_version.items():
@@ -279,18 +289,24 @@ class KinoDeClient:
                         listings[key][date].extend(times)
 
             except (ValueError, RuntimeError) as exc:
-                logger.warning("Error fetching showtimes for cinema %s: %s", cinema_name, exc)
+                logger.warning(
+                    "Error fetching showtimes for cinema %s: %s", cinema_name, exc
+                )
                 continue
 
         # Convert to CinemaShowtime list with deduplicated times
         result = [
             CinemaShowtime(
                 cinema_name=cinema_name,
-                showtimes=sorted({t for times_list in dates_dict.values() for t in times_list}),
+                showtimes=sorted(
+                    {t for times_list in dates_dict.values() for t in times_list}
+                ),
                 language_version=language_version,
                 cinema_url=self._cinema_urls.get(spc_id),
                 dates=sorted(dates_dict.keys()),
-                showtimes_by_date={date: sorted(set(times)) for date, times in dates_dict.items()},
+                showtimes_by_date={
+                    date: sorted(set(times)) for date, times in dates_dict.items()
+                },
             )
             for (spc_id, cinema_name, language_version), dates_dict in sorted(
                 listings.items(), key=lambda x: (x[0][1], x[0][2] or "")

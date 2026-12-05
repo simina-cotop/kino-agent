@@ -23,12 +23,12 @@ logger = logging.getLogger(__name__)
 # Page configuration
 st.set_page_config(
     page_title="OV/OmU Cinema Finder",
-    page_icon="\U0001F3AC",
+    page_icon="\U0001f3ac",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-st.title("\U0001F3AC OV/OmU Cinema Finder")
+st.title("\U0001f3ac OV/OmU Cinema Finder")
 
 
 @st.cache_resource
@@ -72,7 +72,7 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
         st.info(f"**{city}**: No OV/OmU screenings found for '{schedule.movie_name}'")
         return
 
-    st.subheader(f"\U0001F4CD {city}")
+    st.subheader(f"\U0001f4cd {city}")
 
     for listing in schedule.listings:
         with st.container(border=True):
@@ -85,7 +85,11 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
                     st.markdown(f"**{listing.cinema_name}**")
 
             with col2:
-                version_badge = "\U0001F3A5 OV" if listing.language_version == "OV" else "\U0001F4C4 OmU"
+                version_badge = (
+                    "\U0001f3a5 OV"
+                    if listing.language_version == "OV"
+                    else "\U0001f4c4 OmU"
+                )
                 st.markdown(version_badge)
 
             with col3:
@@ -160,15 +164,15 @@ with st.sidebar:
         selected_cities = []
 
     search_button = st.button(
-        "\U0001F50D Search Showtimes", type="primary", use_container_width=True
+        "\U0001f50d Search Showtimes", type="primary", use_container_width=True
     )
 
 # Main content area
 if search_button:
     if not movie_title:
-        st.error("\U0001F6AB Please enter a movie title")
+        st.error("\U0001f6ab Please enter a movie title")
     elif not selected_cities:
-        st.error("\U0001F6AB Please select at least one city")
+        st.error("\U0001f6ab Please select at least one city")
     else:
         progress_bar = st.progress(0)
         status_text = st.empty()
@@ -196,7 +200,9 @@ if search_button:
 
                 completed += 1
                 progress_bar.progress(completed / len(selected_cities))
-                status_text.text(f"Searched {completed}/{len(selected_cities)} cities...")
+                status_text.text(
+                    f"Searched {completed}/{len(selected_cities)} cities..."
+                )
 
         progress_bar.empty()
         status_text.empty()
@@ -204,7 +210,7 @@ if search_button:
         st.subheader(f"Results for '{movie_title}'")
 
         if not results and errors:
-            st.error("\U0001F6AB Could not retrieve results from any city")
+            st.error("\U0001f6ab Could not retrieve results from any city")
             for error in errors:
                 st.write(f"- {error}")
         else:
@@ -213,7 +219,9 @@ if search_button:
                 other_results = {k: v for k, v in results.items() if v.status != "ok"}
 
                 if ok_results:
-                    st.success(f"\U00002705 Found showtimes in {len(ok_results)} city/cities")
+                    st.success(
+                        f"\U00002705 Found showtimes in {len(ok_results)} city/cities"
+                    )
                     for city in sorted(ok_results.keys()):
                         display_schedule(ok_results[city], city)
 
@@ -224,12 +232,14 @@ if search_button:
 
             if errors:
                 st.markdown("---")
-                with st.expander("\U000026A0 Errors"):
+                with st.expander("\U000026a0 Errors"):
                     for error in errors:
                         st.write(f"- {error}")
 
 else:
-    st.markdown("Find original-version (OV / OmU) cinema showtimes across German cities.")
+    st.markdown(
+        "Find original-version (OV / OmU) cinema showtimes across German cities."
+    )
     st.markdown(
         """
     ### How to use:

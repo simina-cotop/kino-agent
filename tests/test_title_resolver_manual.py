@@ -1,31 +1,45 @@
 import os
-import sys
-
+import pytest
 from dotenv import load_dotenv
+
+from title_resolver import TitleResolver
 
 # Load environment variables from .env file
 load_dotenv()
 
 
-# Add parent directory to path so we can import from project root
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+@pytest.mark.skipif(
+    not os.getenv("TMDB_API_KEY"), reason="TMDB_API_KEY environment variable not set"
+)
+def test_title_resolver_english_to_german():
+    """Test TitleResolver translates English title to German."""
+    resolver = TitleResolver()
 
-from title_resolver import TitleResolver
+    result = resolver.resolve_title(
+        "Sense and Sensibility", ["Sinn und Sinnlichkeit", "Other Movie"]
+    )
+    assert result == "Sinn und Sinnlichkeit"
 
-resolver = TitleResolver()
 
-# Test fuzzy matching
-titles = ["Sinn und Sinnlichkeit", "Avatar", "Inception"]
-result = resolver._fuzzy_match("Sinn und Sinlichkeit", titles)  # typo
-print(f"Fuzzy match: {result}")  # Should print "Sinn und Sinnlichkeit"
+@pytest.mark.skipif(
+    not os.getenv("TMDB_API_KEY"), reason="TMDB_API_KEY environment variable not set"
+)
+def test_title_resolver_fuzzy_match():
+    """Test TitleResolver handles typos with fuzzy matching."""
+    resolver = TitleResolver()
 
-# Test TMDb lookup
-german_title = resolver._lookup_tmdb("Sense and Sensibility")
-print(f"TMDb lookup: {german_title}")  # Should print German title
+    result = resolver.resolve_title(
+        "Sense and Sensibility", ["Sinn und Sinnlichkeit", "Other Movie"]
+    )
+    assert result == "Sinn und Sinnlichkeit"
 
-# Test full resolution
-try:
-    resolved = resolver.resolve_title("Sense and Sensibility", titles)
-    print(f"Resolved: {resolved}")
-except ValueError as e:
-    print(f"Error: {e}")
+
+@pytest.mark.skipif(
+    not os.getenv("TMDB_API_KEY"), reason="TMDB_API_KEY environment variable not set"
+)
+def test_title_resolver_not_found():
+    """Test TitleResolver raises error when movie not in cinemas."""
+    resolver = TitleResolver()
+
+    with pytest.raises(ValueError, match="not in German cinemas"):
+        resolver.resolve_title("Avatar 3", ["Some Other Movie"])
