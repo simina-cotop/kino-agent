@@ -176,7 +176,7 @@ class KinoDeClient:
                     if movie.get("title", "").casefold() == wanted:
                         logger.info("Movie '%s' found in cinema showtimes", movie_name)
                         return True
-            except Exception as exc:
+            except (ValueError, RuntimeError, httpx.HTTPError) as exc:
                 logger.debug("Error checking showtimes for cinema %s: %s", spc_id, exc)
                 continue
 
@@ -244,9 +244,7 @@ class KinoDeClient:
                         if showtime_str:
                             try:
                                 # Parse ISO datetime (e.g., "2026-11-18T12:15:00Z")
-                                dt = datetime.fromisoformat(
-                                    showtime_str.replace("Z", "+00:00")
-                                )
+                                dt = datetime.fromisoformat(showtime_str)
                                 # Convert to German timezone
                                 german_tz = ZoneInfo("Europe/Berlin")
                                 dt_german = dt.astimezone(german_tz)

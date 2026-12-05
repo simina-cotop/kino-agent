@@ -1,12 +1,13 @@
 import pytest
 
 from kino_agent import CinemaShowtime, build_kino_agent
+from models import LanguageVersion
 
 
-def _listing(name: str, version: str | None) -> CinemaShowtime:
+def _listing(name: str, version: LanguageVersion | None) -> CinemaShowtime:
     return CinemaShowtime(
         cinema_name=name, showtimes=["20:00"], language_version=version
-    )  # type: ignore[arg-type]
+    )
 
 
 class RecordingScraper:

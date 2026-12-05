@@ -7,7 +7,6 @@ and view OV/OmU (original-version) cinema showtimes.
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
-from typing import Optional
 from zoneinfo import ZoneInfo
 
 import streamlit as st
@@ -44,7 +43,7 @@ def get_all_cities():
     return sorted(normalizer._fetch_cities().values())
 
 
-def search_movie_in_city(city: str, movie_title: str) -> Optional[CinemaSchedule]:
+def search_movie_in_city(city: str, movie_title: str) -> CinemaSchedule | None:
     """Search for a movie in a single city."""
     try:
         client = KinoDeClient(city_name=city)
@@ -186,8 +185,7 @@ if search_button:
                 for city in selected_cities
             }
 
-            completed = 0
-            for future in as_completed(futures):
+            for completed, future in enumerate(as_completed(futures), start=1):
                 city = futures[future]
                 try:
                     schedule = future.result()
@@ -196,9 +194,8 @@ if search_button:
                     else:
                         errors.append(f"{city}: Could not retrieve results")
                 except (ValueError, RuntimeError) as e:
-                    errors.append(f"{city}: {str(e)}")
+                    errors.append(f"{city}: {e!s}")
 
-                completed += 1
                 progress_bar.progress(completed / len(selected_cities))
                 status_text.text(
                     f"Searched {completed}/{len(selected_cities)} cities..."
