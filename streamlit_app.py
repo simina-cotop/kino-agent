@@ -13,6 +13,7 @@ import streamlit as st
 
 from city_normalizer import CityNormalizer
 from kino_agent import CinemaSchedule, build_kino_agent
+from models import CinemaShowtime
 from scrapers import KinoDeClient
 
 # Configure logging
@@ -73,44 +74,78 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
 
     st.subheader(f"\U0001f4cd {city}")
 
+    # Group listings by cinema name
+    cinemas: dict[str, list[CinemaShowtime]] = {}
     for listing in schedule.listings:
+        if listing.cinema_name not in cinemas:
+            cinemas[listing.cinema_name] = []
+        cinemas[listing.cinema_name].append(listing)
+
+    # Display each cinema once with all its versions
+    for cinema_name in sorted(cinemas.keys()):
+        listings_for_cinema = cinemas[cinema_name]
+
         with st.container(border=True):
-            col1, col2, col3 = st.columns([2, 1, 2])
+            # Cinema name and URL
+            cinema_url = listings_for_cinema[0].cinema_url
+            if cinema_url:
+                st.markdown(f"### [\U0001f4fd {cinema_name}]({cinema_url})")
+            else:
+                st.markdown(f"### \U0001f4fd {cinema_name}")
 
-            with col1:
-                if listing.cinema_url:
-                    st.markdown(f"**[{listing.cinema_name}]({listing.cinema_url})**")
-                else:
-                    st.markdown(f"**{listing.cinema_name}**")
+            # Group by version with tabs
+            version_listings = {}
+            for listing in listings_for_cinema:
+                version = listing.language_version or "Unknown"
+                if version not in version_listings:
+                    version_listings[version] = listing
 
-            with col2:
-                version_badge = (
-                    "\U0001f3a5 OV"
-                    if listing.language_version == "OV"
-                    else "\U0001f4c4 OmU"
-                )
-                st.markdown(version_badge)
+            tab_names = [
+                "\U0001f3a5 OV" if v == "OV" else "\U0001f4c4 OmU"
+                for v in sorted(version_listings.keys())
+            ]
+            tabs = st.tabs(tab_names)
 
-            with col3:
-                # Group showtimes by date
-                if listing.showtimes_by_date:
-                    for date_str, times in sorted(listing.showtimes_by_date.items()):
-                        # Check if date is in past or future
+            for tab, version in zip(tabs, sorted(version_listings.keys())):
+                listing = version_listings[version]
+
+                with tab:
+                    german_tz = ZoneInfo("Europe/Berlin")
+                    today = datetime.now(german_tz).date()
+
+                    for date_str in sorted(listing.showtimes_by_date.keys()):
+                        times = sorted(listing.showtimes_by_date[date_str])
                         date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
-                        german_tz = ZoneInfo("Europe/Berlin")
-                        today = datetime.now(german_tz).date()
 
-                        if date_obj < today:
-                            status = " (Past)"
-                            times_str = ", ".join(sorted(times))
-                            st.caption(f"{date_str}{status}: {times_str}")
+                        # Format date nicely
+                        date_formatted = date_obj.strftime("%a, %b %d").replace(
+                            " 0", " "
+                        )
+                        if date_obj == today:
+                            date_label = f"📅 {date_formatted} (Today)"
+                        elif date_obj > today:
+                            date_label = f"📅 {date_formatted} (Upcoming)"
                         else:
-                            status = " (Upcoming)" if date_obj > today else " (Today)"
-                            times_str = ", ".join(sorted(times))
-                            st.code(f"{date_str}{status}: {times_str}", language="text")
-                else:
-                    times_str = ", ".join(listing.showtimes)
-                    st.code(times_str, language="text")
+                            date_label = f"📅 {date_formatted} (Past)"
+
+                        st.markdown(f"**{date_label}**")
+
+                        # Display times as columns/badges
+                        # Display times as columns/badges
+                        cols = st.columns(min(len(times), 2), gap="small")
+                        for col, time in zip(cols, times):
+                            with col:
+                                if date_obj < today:
+                                    st.markdown(
+                                        f"<small>~~{time}~~</small>",
+                                        unsafe_allow_html=True,
+                                    )
+                                else:
+                                    st.markdown(
+                                        f"<div style='background-color: #E8E8E8; padding: 8px 12px; border-radius: 4px; text-align: center; font-size: 14px; font-weight: 500; color: black;'>{time}</div>",
+                                        unsafe_allow_html=True,
+                                    )
+                        st.write("")
 
 
 # Main UI
