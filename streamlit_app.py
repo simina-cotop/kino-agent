@@ -64,11 +64,28 @@ def search_movie_in_city(city: str, movie_title: str) -> CinemaSchedule | None:
 
 def display_schedule(schedule: CinemaSchedule, city: str) -> None:
     """Display a single city's results."""
+    if schedule.status == "unreleased":
+        logger.info("unreleased")
+        st.warning(f"**{city}**: {schedule.message}")
+        return
+
+    if schedule.status == "upcoming":
+        logger.info("upcoming")
+        st.info(f"**{city}**: {schedule.message}")
+        return
+
+    if schedule.status == "past":
+        logger.info("past")
+        st.info(f"**{city}**: {schedule.message}")
+        return
+
     if schedule.status != "ok":
+        logger.info("ok")
         st.warning(f"**{city}**: {schedule.message}")
         return
 
     if not schedule.listings:
+        logger.info("misc")
         st.info(f"**{city}**: No OV/OmU screenings found for '{schedule.movie_name}'")
         return
 
@@ -183,7 +200,10 @@ with st.sidebar:
                 button_label = f"✓ {label}" if is_selected else label
 
                 if st.button(button_label, use_container_width=True, key=key):
-                    st.session_state.city_selector = [city_name]
+                    if city_name in st.session_state.city_selector:
+                        st.session_state.city_selector.remove(city_name)
+                    else:
+                        st.session_state.city_selector.append(city_name)
                     st.rerun()
 
         st.markdown("**Or select multiple cities:**")
@@ -258,9 +278,25 @@ if search_button:
                         display_schedule(ok_results[city], city)
 
                 if other_results:
-                    st.subheader("Other Cities")
-                    for city in sorted(other_results.keys()):
-                        display_schedule(other_results[city], city)
+                    # Show past/upcoming separately without "Other Cities" heading
+                    past_upcoming = {
+                        k: v
+                        for k, v in other_results.items()
+                        if v.status in ("past", "upcoming")
+                    }
+                    for city in sorted(past_upcoming.keys()):
+                        display_schedule(past_upcoming[city], city)
+
+                    # Only show "Other Cities" section for actual errors
+                    non_status_errors = {
+                        k: v
+                        for k, v in other_results.items()
+                        if v.status not in ("past", "upcoming")
+                    }
+                    if non_status_errors:
+                        st.subheader("Other Cities")
+                        for city in sorted(non_status_errors.keys()):
+                            display_schedule(non_status_errors[city], city)
 
             if errors:
                 st.markdown("---")

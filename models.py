@@ -19,7 +19,7 @@ ORIGINAL_VERSIONS: frozenset[LanguageVersion] = frozenset({"OV", "OmU"})
 
 # Explicit status instead of overloading an error string: routers branch on
 # this, and callers can switch on it without parsing messages.
-ScheduleStatus = Literal["ok", "unreleased", "invalid_data"]
+ScheduleStatus = Literal["ok", "unreleased", "upcoming", "past", "invalid_data"]
 
 
 class CinemaShowtime(BaseModel):
@@ -44,4 +44,17 @@ class CinemaShowtime(BaseModel):
     showtimes_by_date: dict[str, list[str]] = Field(
         default_factory=dict,
         description="Map of date -> list of times, e.g., {'2026-11-21': ['17:00', '19:30']}",
+    )
+
+
+class CinemaSchedule(BaseModel):
+    movie_name: str
+    city: str
+    listings: list[CinemaShowtime] = Field(default_factory=list)
+    status: ScheduleStatus = "ok"
+    # Human-readable detail for non-"ok" statuses.
+    message: str = ""
+    release_date: str | None = Field(
+        default=None,
+        description="Movie release date from TMDb (YYYY-MM-DD format), if available",
     )

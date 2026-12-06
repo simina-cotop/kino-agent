@@ -159,7 +159,9 @@ class KinoDeClient:
         # Resolve the title first (English → German, handle typos)
         try:
             resolver = TitleResolver()
-            movie_name = resolver.resolve_title(movie_name, self._all_available_titles)
+            movie_name, _ = resolver.resolve_title(
+                movie_name, self._all_available_titles
+            )
             logger.info("Resolved movie title to: %s", movie_name)
         except ValueError as exc:
             logger.warning("Could not resolve title: %s", exc)
@@ -167,7 +169,7 @@ class KinoDeClient:
 
         wanted = movie_name.casefold()
 
-        for idx, spc_id in enumerate(self._cinema_spc_ids):
+        for _, spc_id in enumerate(self._cinema_spc_ids):
             try:
                 cinema_data = self._fetch_cinema_showtimes(spc_id)
                 movies = cinema_data.get("movies", [])
@@ -200,14 +202,15 @@ class KinoDeClient:
         # Resolve the title (English → German, handle typos)
         try:
             resolver = TitleResolver()
-            resolved_title = resolver.resolve_title(
+            resolved_title, _ = resolver.resolve_title(
                 movie_name, self._all_available_titles
             )
             logger.info("Resolved '%s' to '%s'", movie_name, resolved_title)
             movie_name = resolved_title
         except ValueError as exc:
             logger.warning("Could not resolve title '%s': %s", movie_name, exc)
-            # Continue with original input if resolution fails
+            # Return empty list instead of continuing with unresolved title
+            return []
 
         wanted = movie_name.casefold()
         # Now key includes spc_id for URL lookup

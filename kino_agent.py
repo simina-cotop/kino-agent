@@ -14,23 +14,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
+import httpx
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from pydantic import BaseModel, Field
 
-from models import ORIGINAL_VERSIONS, CinemaShowtime, LanguageVersion, ScheduleStatus
+from models import (
+    ORIGINAL_VERSIONS,
+    CinemaSchedule,
+    CinemaShowtime,
+    LanguageVersion,
+)
 
 logger = logging.getLogger(__name__)
-
-
-class CinemaSchedule(BaseModel):
-    movie_name: str
-    city: str
-    listings: list[CinemaShowtime] = Field(default_factory=list)
-    status: ScheduleStatus = "ok"
-    # Human-readable detail for non-"ok" statuses.
-    message: str = ""
 
 
 # ==========================================
@@ -42,6 +38,7 @@ class AgentState(TypedDict):
     # None until the first node that produces a schedule has run.
     schedule: CinemaSchedule | None
     retry_count: int
+    release_date: str | None
 
 
 # movie_name -> True if the film is currently released in Germany.
@@ -77,23 +74,26 @@ def _build_graph(
     max_retries: int,
     retry_backoff_s: float,
 ) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:
-    def check_release_date(state: AgentState) -> dict[str, CinemaSchedule]:
+    def check_release_date(state: AgentState) -> dict[str, str | None]:
         movie_name = state["movie_name"]
-        logger.info("[Node 1] Checking German release date for '%s'", movie_name)
+        logger.info("[Node 1] Checking if movie exists and getting release date")
 
-        if is_released(movie_name):
-            return {}
+        from title_resolver import TitleResolver
 
-        return {
-            "schedule": CinemaSchedule(
-                movie_name=movie_name,
-                city=state["city"],
-                status="unreleased",
-                message="This movie is not out in Germany yet!",
-            )
-        }
+        release_date = None
+        try:
+            resolver = TitleResolver()
+            # Try to get release date from TMDb
+            _, release_date = resolver._lookup_tmdb(movie_name)
+            if release_date:
+                logger.info("Found release date: %s", release_date)
+        except (ValueError, RuntimeError) as exc:
+            logger.debug("Could not fetch release date: %s", exc)
 
-    def scrape(state: AgentState) -> dict[str, CinemaSchedule]:
+        # Always proceed to scrape; we'll determine status based on actual showtimes
+        return {"release_date": release_date}
+
+    def scrape(state: AgentState) -> dict[str, CinemaSchedule | str | None]:
         movie_name = state["movie_name"]
         city = state["city"]
         attempt = state.get("retry_count", 0) + 1
@@ -101,7 +101,7 @@ def _build_graph(
 
         try:
             listings = scrape_listings(movie_name, city)
-        except Exception as exc:  # noqa: BLE001 - any scraper failure is retryable
+        except (ValueError, RuntimeError, httpx.HTTPError) as exc:
             logger.warning("[Node 2] Scraper failed: %s", exc)
             return {
                 "schedule": CinemaSchedule(
@@ -109,16 +109,22 @@ def _build_graph(
                     city=city,
                     status="invalid_data",
                     message=f"Scraper failed: {exc}",
-                )
+                    release_date=state.get("release_date"),
+                ),
+                "release_date": state.get("release_date"),
             }
 
         return {
             "schedule": CinemaSchedule(
-                movie_name=movie_name, city=city, listings=listings
-            )
+                movie_name=movie_name,
+                city=city,
+                listings=listings,
+                release_date=state.get("release_date"),
+            ),
+            "release_date": state.get("release_date"),
         }
 
-    def validate(state: AgentState) -> dict[str, CinemaSchedule]:
+    def validate(state: AgentState) -> dict[str, CinemaSchedule | str | None]:
         logger.info("[Node 3] Validating data integrity")
         schedule = state.get("schedule")
 
@@ -131,12 +137,14 @@ def _build_graph(
                     city=state["city"],
                     status="invalid_data",
                     message="No cinema schedule was produced.",
-                )
+                    release_date=state.get("release_date"),
+                ),
+                "release_date": state.get("release_date"),
             }
 
         # A scraper failure already marked the schedule; nothing to validate.
         if schedule.status == "invalid_data":
-            return {}
+            return {"release_date": state.get("release_date")}
 
         missing = [
             l.cinema_name for l in schedule.listings if l.language_version is None
@@ -153,13 +161,16 @@ def _build_graph(
                 )
             }
 
-        return {"schedule": schedule.model_copy(update={"status": "ok", "message": ""})}
+        return {
+            "schedule": schedule.model_copy(update={"status": "ok", "message": ""}),
+            "release_date": state.get("release_date"),
+        }
 
-    def filter_original(state: AgentState) -> dict[str, CinemaSchedule]:
+    def filter_original(state: AgentState) -> dict[str, CinemaSchedule | str | None]:
         """Keep only OV/OmU listings. Runs after validation, so every tag is known."""
         schedule = state.get("schedule")
         if schedule is None:
-            return {}
+            return {"release_date": state.get("release_date")}
 
         kept = [l for l in schedule.listings if l.language_version in ORIGINAL_VERSIONS]
         logger.info(
@@ -167,9 +178,72 @@ def _build_graph(
             len(kept),
             len(schedule.listings) - len(kept),
         )
-        return {"schedule": schedule.model_copy(update={"listings": kept})}
 
-    def prepare_retry(state: AgentState) -> dict[str, int]:
+        # If no OV/OmU found, check if movie is completely upcoming or in the past
+        if not kept:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+
+            german_tz = ZoneInfo("Europe/Berlin")
+            today = datetime.now(german_tz).date()
+
+            has_future_showtime = False
+            has_any_showtime = False
+            status = "invalid_data"
+            message = f"No OV/OmU screenings found for '{schedule.movie_name}'"
+
+            for listing in schedule.listings:
+                for date_str in listing.showtimes_by_date:
+                    has_any_showtime = True
+                    date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
+                    if date_obj >= today:
+                        has_future_showtime = True
+                        break
+                if has_future_showtime:
+                    break
+
+            if has_any_showtime:
+                if has_future_showtime:
+                    status = "upcoming"
+                    message = "Movie is upcoming but no original-version screenings available yet."
+                else:
+                    status = "past"
+                    message = "No more future screenings are available; the movie is in the past."
+            else:
+                # No showtimes found, check release date to classify
+                release_date = state.get("release_date")
+                if release_date:
+                    try:
+                        release_obj = datetime.strptime(release_date, "%Y-%m-%d").date()
+                        if release_obj > today:
+                            status = "upcoming"
+                            message = "Movie is upcoming but no original-version screenings available yet."
+                        else:
+                            status = "past"
+                            message = "No more future screenings are available; the movie is in the past."
+                    except ValueError:
+                        status = "invalid_data"
+                        message = "Could not parse release date."
+
+            return {
+                "schedule": schedule.model_copy(
+                    update={
+                        "status": status,
+                        "message": message,
+                        "listings": [],
+                        "release_date": state.get("release_date"),
+                    }
+                ),
+                "release_date": state.get("release_date"),
+            }
+        return {
+            "schedule": schedule.model_copy(
+                update={"listings": kept, "release_date": state.get("release_date")}
+            ),
+            "release_date": state.get("release_date"),
+        }
+
+    def prepare_retry(state: AgentState) -> dict[str, int | str | None]:
         retry_count = state.get("retry_count", 0) + 1
         logger.warning(
             "[Retry]  Data invalid, retrying (retries left: %d)",
@@ -177,13 +251,10 @@ def _build_graph(
         )
         if retry_backoff_s > 0:
             # Exponential backoff so a real site isn't hammered: 2s, 4s, 8s, ...
-            time.sleep(retry_backoff_s * 2 ** (retry_count - 1))
-        return {"retry_count": retry_count}
+            time.sleep(retry_backoff_s * 2 ** (retry_count - 1))  # type: ignore[arg-type]
+        return {"retry_count": retry_count, "release_date": state.get("release_date")}
 
     def route_after_release_check(state: AgentState) -> Literal["scrape", "end"]:
-        schedule = state.get("schedule")
-        if schedule is not None and schedule.status == "unreleased":
-            return "end"
         return "scrape"
 
     def route_after_validation(state: AgentState) -> Literal["retry", "filter", "end"]:
@@ -245,6 +316,7 @@ class KinoAgent:
             "city": city,
             "schedule": None,
             "retry_count": 0,
+            "release_date": None,
         }
 
         output = self.graph.invoke(initial_state, config=config)
