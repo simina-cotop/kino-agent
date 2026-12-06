@@ -15,11 +15,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = [
-    "pytest>=8.0",
-    "ruff>=0.6.0",
-    "pyright>=1.1.414",
-]
+dev = ["pytest>=8.0", "ruff>=0.6.0", "pyright>=1.1.414", "pre-commit>=3.0.0"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -27,3 +23,7 @@ testpaths = ["tests"]
 filterwarnings = [
     "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith.*",
 ]
+
+[tool.pyright]
+venvPath = "."
+venv = ".venv"
