@@ -12,3 +12,7 @@ class MetadataUnavailableError(RuntimeError):
 
 class CinemaSearchError(RuntimeError):
     """Cinema data could not be retrieved or processed."""
+
+
+class CityListUnavailableError(RuntimeError):
+    """The city list could not be retrieved or processed."""

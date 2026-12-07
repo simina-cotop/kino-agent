@@ -380,6 +380,7 @@ class KinoDeClient:
         # Convert to CinemaShowtime list with deduplicated times
         result = [
             CinemaShowtime(
+                cinema_id=spc_id,
                 cinema_name=cinema_name,
                 language_version=language_version,
                 cinema_url=self._cinema_urls.get(spc_id),

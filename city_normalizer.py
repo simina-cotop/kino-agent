@@ -8,6 +8,8 @@ from typing import Self
 
 import httpx
 
+from errors import CityListUnavailableError
+
 logger = logging.getLogger(__name__)
 
 
@@ -61,26 +63,31 @@ class CityNormalizer:
         if self._cities is not None:
             return self._cities
 
-        response = self._client.get(f"{self.BASE_URL}/api/cinema-program/entity")
-        response.raise_for_status()
-        data = response.json()
+        try:
+            response = self._client.get(f"{self.BASE_URL}/api/cinema-program/entity")
+            response.raise_for_status()
+            data = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise CityListUnavailableError(
+                "The city list could not be retrieved."
+            ) from exc
 
         if not isinstance(data, dict):
-            raise TypeError("Invalid city-list response")
+            raise CityListUnavailableError("Invalid city-list response.")
 
         entries = data.get("cities")
         if not isinstance(entries, list):
-            raise TypeError("Invalid city-list response")
+            raise CityListUnavailableError("Invalid city-list response.")
 
         cities: dict[str, str] = {}
 
         for entry in entries:
             if not isinstance(entry, dict):
-                raise TypeError("Invalid city entry")
+                raise CityListUnavailableError("Invalid city entry.")
 
             name = entry.get("name")
             if not isinstance(name, str) or not name.strip():
-                raise ValueError("Invalid city name")
+                raise CityListUnavailableError("Invalid city name.")
 
             cities[name.casefold()] = name
 

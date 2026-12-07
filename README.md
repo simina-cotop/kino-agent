@@ -47,9 +47,11 @@ assuming the movie is no longer showing everywhere.
 
 4. Create a `.env` file in the project root:
 
-```dotenv
+   ```dotenv
    TMDB_API_KEY=your_api_key_here
-```
+   ```
+
+   Keep this file private and do not commit your API key.
 
 ## Running the App
 
@@ -59,12 +61,14 @@ uv run streamlit run streamlit_app.py
 
 ## Usage
 
-1. **Enter a movie title** (English or German, typos are OK)
-   - Examples: "Sense and Sensibility", "Inception", "Dune: Part Three"
+1. **Enter an exact German, English, or original movie title**
+   - Capitalization and punctuation differences are ignored.
+   - Similar titles and typos are not automatically substituted.
+   - Movies with identical titles may be rejected as ambiguous; year/movie selection is not yet supported.
 
 2. **Select cities** where you want to find showtimes
    - Use quick-select buttons for Frankfurt, Berlin, or Munich
-   - Or use the multi-select dropdown for any of 862 German cities
+   - Or use the multi-select dropdown for cities currently available through kino.de
    - Select multiple cities to search in parallel
 
 3. **Click "Search Showtimes"** to find original-version cinemas
@@ -79,14 +83,16 @@ uv run streamlit run streamlit_app.py
 
 ### Data Flow
 
-User Input → Title Resolver → German Title + Release Date → KinoDeClient → Raw Showtimes → LangGraph Agent → OV/OmU Screenings → Streamlit UI
+The agent looks up movie metadata, retrieves city cinema listings through `KinoDeClient`, validates the results, and filters original-version screenings before returning them to the Streamlit UI.
+
+The title resolver maps exact German, English, or original titles to German cinema titles without automatically substituting similar movies.
 
 ### Key Components
 
 - `streamlit_app.py`: Web interface built with Streamlit
 - `kino_agent.py`: LangGraph pipeline for data validation and filtering
 - `scrapers.py`: kino.de API client for fetching live showtimes
-- `title_resolver.py`: TMDb integration for English→German title translation
+- `title_resolver.py`: Exact title resolution and TMDb German theatrical release metadata
 - `city_normalizer.py`: Fuzzy city name matching (cities available through kino.de)
 - `models.py`: Pydantic data models for type safety
 
@@ -113,21 +119,25 @@ uv run pre-commit run --all-files
 ## Limitations & Notes
 
 - **Coverage**: Only searches German cinemas (via kino.de)
-- **Language versions**: Only OV, OmU and OmeU are shown; unknown-language screenings are excluded
+- **Language versions**: Only OV, OmU, and OmEU are shown; dubbed and unknown-language screenings are excluded
 - **Data freshness**: Showtimes are fetched live from kino.de
 - **Timezone**: All times are converted to Europe/Berlin
 
 ## Troubleshooting
 
-### "TMDB_API_KEY environment variable not set"
+### TMDb is not configured or metadata is unavailable
 
-- Make sure `.env` file exists in the project root
-- Verify the API key is correct (get one at https://themoviedb.org/settings/api)
-- If using GitHub Actions, add the secret to your repository
+- Make sure `.env` exists in the project root and contains `TMDB_API_KEY`.
+- Verify that your TMDb API key is valid.
+- Restart the app after changing environment variables.
+- For deployment, configure the key through the hosting platform's secret management.
+- The offline test suite does not require a real TMDb API key.
 
-### "Movie not found"
+### Movie not found or title is ambiguous
 
-- Title could not be uniquely identified
+- Try the exact German, English, or original title.
+- Similar titles are deliberately not selected automatically.
+- Movies with identical titles cannot currently be distinguished through a year/movie selector.
 
 ### "No OV/OmU screenings found"
 

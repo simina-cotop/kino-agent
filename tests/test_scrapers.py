@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from city_normalizer import CityNormalizer
-from errors import CinemaSearchError
+from errors import CinemaSearchError, CityListUnavailableError
 from models import MovieMetadata
 from scrapers import KinoDeClient
 from title_resolver import TitleResolver
@@ -253,3 +253,125 @@ def test_owned_normalizer_client_is_closed(
         assert normalizer.get_city_names() == ["Frankfurt am Main"]
 
     assert http.is_closed
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        [],
+        {},
+        {"cities": None},
+        {"cities": {}},
+        {"cities": [None]},
+        {"cities": [{}]},
+        {"cities": [{"name": 123}]},
+        {"cities": [{"name": "   "}]},
+    ],
+)
+def test_normalizer_rejects_malformed_city_data(payload: object) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=payload)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        CityNormalizer(http_client=http) as normalizer,
+        pytest.raises(CityListUnavailableError),
+    ):
+        normalizer.get_city_names()
+
+
+def test_normalizer_wraps_invalid_json() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b"not valid JSON",
+            headers={"content-type": "application/json"},
+        )
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        CityNormalizer(http_client=http) as normalizer,
+        pytest.raises(CityListUnavailableError),
+    ):
+        normalizer.get_city_names()
+
+
+def test_normalizer_wraps_http_failure() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        CityNormalizer(http_client=http) as normalizer,
+        pytest.raises(CityListUnavailableError),
+    ):
+        normalizer.get_city_names()
+
+
+def test_normalizer_wraps_connection_failure() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("Connection failed", request=request)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        CityNormalizer(http_client=http) as normalizer,
+        pytest.raises(CityListUnavailableError),
+    ):
+        normalizer.get_city_names()
+
+
+def test_same_name_cinemas_keep_distinct_ids_and_showtimes() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+
+        if path == "/api/cinema-program/entity":
+            return httpx.Response(
+                200,
+                json={
+                    "cities": [
+                        {
+                            "spcId": "city-1",
+                            "name": "Frankfurt am Main",
+                        }
+                    ],
+                    "cinemas": [
+                        {
+                            "spcId": cinema_id,
+                            "name": "Same Name Cinema",
+                            "city": "Frankfurt am Main",
+                        }
+                        for cinema_id in ("a", "b")
+                    ],
+                },
+            )
+
+        if path == "/api/cinema/a/":
+            return httpx.Response(
+                200,
+                json=_cinema_payload("2030-06-15T18:00:00Z"),
+            )
+
+        if path == "/api/cinema/b/":
+            return httpx.Response(
+                200,
+                json=_cinema_payload("2030-06-15T19:00:00Z"),
+            )
+
+        raise AssertionError(f"Unexpected API request: {path}")
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handler)) as http,
+        KinoDeClient("Frankfurt am Main", http_client=http) as client,
+    ):
+        result = client.scrape_listings("Example Movie", "Frankfurt am Main")
+
+    assert result.failed_cinemas == []
+    assert len(result.listings) == 2
+    assert {listing.cinema_name for listing in result.listings} == {"Same Name Cinema"}
+    assert {
+        listing.cinema_id: listing.showtimes_by_date for listing in result.listings
+    } == {
+        "a": {"2030-06-15": ["20:00"]},
+        "b": {"2030-06-15": ["21:00"]},
+    }

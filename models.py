@@ -40,6 +40,11 @@ class MovieMetadata(BaseModel):
 class CinemaShowtime(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    cinema_id: str | None = Field(
+        default=None,
+        description="Cinema identifier supplied by kino.de.",
+    )
+
     cinema_name: str = Field(
         description="Name of the theater, e.g., CineStar Metropolis"
     )

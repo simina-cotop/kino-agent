@@ -26,6 +26,7 @@ from errors import (
     MetadataUnavailableError,
     MovieNotFoundError,
 )
+from logging_config import configure_logging
 from models import (
     ORIGINAL_VERSIONS,
     CinemaSchedule,
@@ -437,7 +438,8 @@ def _print_schedule(schedule: CinemaSchedule) -> None:
 def main() -> None:
     from scrapers import KinoDeClient
 
-    logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(message)s")
+    configure_logging()
+
     city = "Frankfurt am Main"
 
     with KinoDeClient(city_name=city) as client:

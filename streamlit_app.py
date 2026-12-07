@@ -14,11 +14,11 @@ import streamlit as st
 
 from city_normalizer import CityNormalizer
 from kino_agent import CinemaSchedule, build_kino_agent
+from logging_config import configure_logging
 from models import CinemaShowtime
 from scrapers import KinoDeClient
 
-# Configure logging
-logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(message)s")
+configure_logging()
 logger = logging.getLogger(__name__)
 
 # Page configuration
@@ -84,17 +84,30 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
         return
 
     st.subheader(f"\U0001f4cd {city}")
+    german_tz = ZoneInfo("Europe/Berlin")
+    now = datetime.now(german_tz)
+    today = now.date()
 
     # Group listings by cinema name
-    cinemas: dict[str, list[CinemaShowtime]] = {}
+    cinemas: dict[tuple[str, str], list[CinemaShowtime]] = {}
     for listing in schedule.listings:
-        if listing.cinema_name not in cinemas:
-            cinemas[listing.cinema_name] = []
-        cinemas[listing.cinema_name].append(listing)
+        if listing.cinema_id is not None:
+            cinema_key = ("id", listing.cinema_id)
+        elif listing.cinema_url:
+            cinema_key = ("url", listing.cinema_url)
+        else:
+            cinema_key = ("name", listing.cinema_name)
 
-    # Display each cinema once with all its versions
-    for cinema_name in sorted(cinemas.keys()):
-        listings_for_cinema = cinemas[cinema_name]
+        cinemas.setdefault(cinema_key, []).append(listing)
+
+    for listings_for_cinema in sorted(
+        cinemas.values(),
+        key=lambda listings: (
+            listings[0].cinema_name.casefold(),
+            listings[0].cinema_id or "",
+        ),
+    ):
+        cinema_name = listings_for_cinema[0].cinema_name
 
         with st.container(border=True):
             # Cinema name and URL
@@ -121,10 +134,7 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
             for tab, version in zip(tabs, sorted(version_listings.keys())):
                 listing = version_listings[version]
 
-                with tab:
-                    german_tz = ZoneInfo("Europe/Berlin")
-                    today = datetime.now(german_tz).date()
-
+                with tab, st.container(gap="medium"):
                     for date_str in sorted(listing.showtimes_by_date.keys()):
                         times = sorted(listing.showtimes_by_date[date_str])
                         date_obj = datetime.strptime(date_str, "%Y-%m-%d").date()
@@ -140,27 +150,42 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
                         else:
                             date_label = f"📅 {date_formatted} (Past)"
 
-                        st.markdown(f"**{date_label}**")
-
                         # Display times as columns/badges
+                        with st.container(gap="xsmall"):
+                            st.markdown(f"**{date_label}**")
 
-                        cols = st.columns(len(times), gap="small")
+                            cols = st.columns(len(times), gap="small")
 
-                        for col, time in zip(cols, times):
-                            with col:
-                                if date_obj < today:
-                                    st.markdown(f"~~{time}~~")
-                                else:
-                                    st.markdown(
-                                        f"<div style='background-color: #E8E8E8; "
-                                        "padding: 8px 12px; border-radius: 4px; "
-                                        "text-align: center; font-size: 14px; "
-                                        "font-weight: 500; color: black;'>"
-                                        f"{time}</div>",
-                                        unsafe_allow_html=True,
-                                    )
+                            for col, time in zip(cols, times):
+                                screening_at = datetime.strptime(
+                                    f"{date_str} {time}", "%Y-%m-%d %H:%M"
+                                ).replace(tzinfo=german_tz)
+
+                                with col:
+                                    if screening_at < now:
+                                        st.markdown(f"~~{time}~~")
+                                    else:
+                                        st.markdown(
+                                            f"<div style='background-color: #E8E8E8; "
+                                            "padding: 8px 12px; border-radius: 4px; "
+                                            "text-align: center; font-size: 14px; "
+                                            "font-weight: 500; color: black;'>"
+                                            f"{time}</div>",
+                                            unsafe_allow_html=True,
+                                        )
 
                     st.write("")
+
+
+def toggle_quick_city(city_name: str) -> None:
+    selected: list[str] = list(st.session_state.get("city_selector", []))
+
+    if city_name in selected:
+        selected.remove(city_name)
+    else:
+        selected.append(city_name)
+
+    st.session_state["city_selector"] = selected
 
 
 # Main UI
@@ -197,12 +222,14 @@ with st.sidebar:
                 is_selected = city_name in selected
                 button_label = f"✓ {label}" if is_selected else label
 
-                if st.button(button_label, use_container_width=True, key=key):
-                    if city_name in st.session_state.city_selector:
-                        st.session_state.city_selector.remove(city_name)
-                    else:
-                        st.session_state.city_selector.append(city_name)
-                    st.rerun()
+                st.button(
+                    button_label,
+                    use_container_width=True,
+                    key=key,
+                    on_click=toggle_quick_city,
+                    args=(city_name,),
+                    disabled=city_name not in all_cities,
+                )
 
         st.markdown("**Or select multiple cities:**")
         selected_cities = st.multiselect(

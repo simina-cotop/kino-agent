@@ -1,7 +1,6 @@
 import logging
 import os
 from datetime import datetime
-from difflib import get_close_matches
 
 import httpx
 from dotenv import load_dotenv
@@ -57,20 +56,20 @@ class TitleResolver:
     def resolve_title(
         self, user_input: str, available_titles: list[str]
     ) -> tuple[str, str | None]:
-        """Resolve a cinema title, retaining identified movies without listings."""
-        german_title = self._fuzzy_match(user_input, available_titles)
-        if german_title:
-            return german_title, None
+        """Resolve a title without silently substituting a similar movie."""
+        cinema_title = self._match_catalog_title(user_input, available_titles)
+        if cinema_title is not None:
+            return cinema_title, None
 
         metadata = self.lookup_metadata(user_input)
         if metadata is None:
             raise MovieNotFoundError(
-                f"No movie was identified for '{user_input}'. "
-                "Try its exact German or original title."
+                f"No movie was identified for '{user_input}'. Try its exact German, English, or original title."
             )
 
-        cinema_title = self._fuzzy_match(metadata.german_title, available_titles)
-
+        cinema_title = self._match_catalog_title(
+            metadata.german_title, available_titles
+        )
         release_date = metadata.german_theatrical_release_date
 
         return (
@@ -78,18 +77,23 @@ class TitleResolver:
             release_date.isoformat() if release_date is not None else None,
         )
 
-    def _fuzzy_match(self, user_input: str, candidates: list[str]) -> str | None:
-        """Find best fuzzy match in candidates.
+    def _match_catalog_title(self, title: str, candidates: list[str]) -> str | None:
+        """Match formatting differences, but reject ambiguous catalog titles."""
+        wanted = self._normalize_title(title)
+        if not wanted:
+            return None
 
-        Args:
-            user_input: User's typed title (can have typos)
-            candidates: List of titles to match against
+        matches = [
+            candidate
+            for candidate in candidates
+            if self._normalize_title(candidate) == wanted
+        ]
 
-        Returns:
-            Best match if found, None otherwise
-        """
+        if len(matches) > 1:
+            raise AmbiguousMovieError(
+                f"Multiple cinema titles match '{title}'. The movie could not be selected safely."
+            )
 
-        matches = get_close_matches(user_input, candidates, n=1, cutoff=0.6)
         return matches[0] if matches else None
 
     @staticmethod
@@ -118,9 +122,6 @@ class TitleResolver:
             response.raise_for_status()
             search = _SearchResponse.model_validate(response.json())
 
-            if not search.results:
-                return None
-
             wanted = self._normalize_title(user_input)
             matches = [
                 movie
@@ -132,14 +133,53 @@ class TitleResolver:
                 }
             ]
 
+            used_english_search = False
+
+            if not matches:
+                response = client.get(
+                    "/search/movie",
+                    params={"query": user_input, "language": "en-US"},
+                )
+                response.raise_for_status()
+                english_search = _SearchResponse.model_validate(response.json())
+
+                if not search.results and not english_search.results:
+                    return None
+
+                matches = [
+                    movie
+                    for movie in english_search.results
+                    if wanted
+                    in {
+                        self._normalize_title(movie.title),
+                        self._normalize_title(movie.original_title),
+                    }
+                ]
+                used_english_search = True
+
             if len(matches) != 1:
                 raise AmbiguousMovieError(
                     f"Could not identify '{user_input}' uniquely. "
-                    "Try its exact German or original title. "
+                    "Try its exact German, English, or original title. "
                     "Movies with identical titles need a year or movie selection."
                 )
 
             movie = matches[0]
+
+            if used_english_search:
+                response = client.get(
+                    f"/movie/{movie.id}",
+                    params={"language": "de-DE"},
+                )
+                response.raise_for_status()
+                german_movie = _SearchMovie.model_validate(response.json())
+
+                if german_movie.id != movie.id:
+                    raise MetadataUnavailableError(
+                        "TMDb returned inconsistent movie metadata."
+                    )
+
+                movie = german_movie
 
             response = client.get(f"/movie/{movie.id}/release_dates")
             response.raise_for_status()
