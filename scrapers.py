@@ -1,37 +1,121 @@
 """Real listings scraper for kino.de. Inject into build_kino_agent(scrape_listings=...)."""
 
 import logging
+import re
+from collections.abc import Sequence
+from contextlib import ExitStack
 from datetime import datetime
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 from zoneinfo import ZoneInfo
 
 import httpx
+from pydantic import AwareDatetime, BaseModel, Field
 
 from city_normalizer import CityNormalizer
-from models import CinemaShowtime, LanguageVersion
+from errors import CinemaSearchError
+from models import CinemaShowtime, LanguageVersion, ScrapeResult
 
 logger = logging.getLogger(__name__)
 
-# Order matters: "omu" must be checked before "ov" since "OmU" doesn't contain "ov",
-# but a label like "OV mit Untertiteln" should still map to OmU if it's listed first.
-_VERSION_MARKERS: tuple[tuple[str, LanguageVersion], ...] = (
-    ("omu", "OmU"),
-    ("omeu", "OmU"),  # original with English subtitles
-    ("untertitel", "OmU"),
-    ("ov", "OV"),
-    ("original", "OV"),
-)
+
+def parse_language_version(labels: Sequence[str]) -> LanguageVersion:
+    """Classify all version labels together, independently of their order."""
+    normalized = re.sub(
+        r"[^\w]+",
+        " ",
+        " ".join(labels).casefold(),
+    )
+    tokens = set(normalized.split())
+
+    original_markers = {
+        "ov",
+        "original",
+        "originalversion",
+        "originalfassung",
+        "omu",
+        "omeu",
+        "omdu",
+        "omdtu",
+    }
+    subtitle_markers = {
+        "omu",
+        "omeu",
+        "omdu",
+        "omdtu",
+        "untertitel",
+        "untertiteln",
+        "subtitle",
+        "subtitles",
+        "ut",
+    }
+
+    has_original_audio = bool(tokens & original_markers)
+    has_subtitles = bool(tokens & subtitle_markers)
+
+    has_english_subtitles = "omeu" in tokens or bool(
+        re.search(
+            r"\b(?:englisch(?:e[nr]?)?|english|engl|en)\s+"
+            r"(?:untertitel[n]?|subtitles?|ut)\b",
+            normalized,
+        )
+    )
+
+    has_german_audio = bool(
+        tokens & {"de", "deutsch", "df", "synchronfassung", "synchronisiert"}
+    ) or bool(re.search(r"\bdeutsche\s+fassung\b", normalized))
+
+    if has_original_audio and has_german_audio:
+        return "Unknown"
+
+    if has_original_audio:
+        if has_english_subtitles:
+            return "OmEU"
+        if has_subtitles:
+            return "OmU"
+        return "OV"
+
+    if has_german_audio:
+        return "DE"
+
+    return "Unknown"
 
 
-def parse_language_version(label: str) -> LanguageVersion | None:
-    """Map a site's free-text version label onto our Literal. None if unknown."""
-    if not label:
-        return "DE"  # treat missing/unknown as dubbed instead of None
-    lowered = label.lower()
-    for marker, version in _VERSION_MARKERS:
-        if marker in lowered:
-            return version
-    return "DE"  # a label we don't recognise as original is treated as dubbed
+class _OverviewCity(BaseModel):
+    name: str = Field(min_length=1)
+    spcId: str | int | None = None
+
+
+class _OverviewCinema(BaseModel):
+    spcId: str | int
+    name: str = Field(min_length=1)
+    city: str = Field(min_length=1)
+    url: str | None = None
+
+
+class _OverviewResponse(BaseModel):
+    cities: list[_OverviewCity]
+    cinemas: list[_OverviewCinema]
+
+
+class _CinemaMovie(BaseModel):
+    id: str | int
+    title: str = Field(min_length=1)
+
+
+class _MovieReference(BaseModel):
+    id: str | int
+
+
+class _CinemaShowtime(BaseModel):
+    movie: _MovieReference
+    showtime: AwareDatetime
+    version: list[str] | None = None
+
+
+class _CinemaResponse(BaseModel):
+    movies: list[_CinemaMovie]
+    showtimes: list[_CinemaShowtime]
 
 
 class KinoDeClient:
@@ -47,41 +131,57 @@ class KinoDeClient:
     OVERVIEW_BASE_URL = "https://www.kino.de"
     SHOWTIMES_BASE_URL = "https://kntkapi.apps.stroeermb.de"
 
-    def __init__(self, city_name: str, timeout_s: float = 10.0) -> None:
-        """Initialize client and load cinema data for the given city.
-
-        Args:
-            city_name: Name of the city (e.g., 'Frankfurt am Main'), case-insensitive
-            timeout_s: Request timeout in seconds
-
-        Raises:
-            ValueError: If city not found in the overview
-        """
-        # Normalize city name
-        normalizer = CityNormalizer(timeout_s)
-        normalized_city = normalizer.normalize(city_name)
-
-        self._city_name = normalized_city
-        self._timeout_s = timeout_s
-        self._client = httpx.Client(
-            timeout=timeout_s,
-            headers={"User-Agent": "kino-agent/0.1 (personal project)"},
+    def __init__(
+        self,
+        city_name: str,
+        timeout_s: float = 10.0,
+        *,
+        http_client: httpx.Client | None = None,
+    ) -> None:
+        self._client: httpx.Client = (
+            http_client
+            if http_client is not None
+            else httpx.Client(
+                timeout=timeout_s,
+                headers={"User-Agent": "kino-agent/0.1 (personal project)"},
+            )
         )
 
-        # Fetch the overview and find cinemas for this city
-        overview = self._fetch_overview()
-        self._cinema_spc_ids = self._find_cinemas_for_city(overview, city_name)
+        with ExitStack() as resources:
+            if http_client is None:
+                resources.callback(self._client.close)
 
-        if not self._cinema_spc_ids:
-            raise ValueError(f"City '{city_name}' not found or has no cinemas")
+            overview = self._fetch_overview()
 
-        logger.info("Loaded %d cinema(s) for %s", len(self._cinema_spc_ids), city_name)
+            with CityNormalizer(
+                http_client=self._client,
+                city_names=[city["name"] for city in overview["cities"]],
+            ) as normalizer:
+                self._city_name: str = normalizer.normalize(city_name)
 
-        # Cache available German titles from all cinemas for fuzzy matching
-        self._all_available_titles = self._extract_all_titles()
+            self._cinema_spc_ids: dict[str, str] = self._find_cinemas_for_city(
+                overview, self._city_name
+            )
 
-        # Store cinema URLs along with names
-        self._cinema_urls = self._extract_cinema_urls(overview)
+            if not self._cinema_spc_ids:
+                raise ValueError(f"City '{self._city_name}' has no available cinemas")
+
+            self._cinema_urls: dict[str, str] = self._extract_cinema_urls(overview)
+            self._resources: ExitStack = resources.pop_all()
+
+    def close(self) -> None:
+        self._resources.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self.close()
 
     def _extract_cinema_urls(self, overview: dict[str, Any]) -> dict[str, str]:
         """Extract cinema URLs. Returns dict mapping spc_id -> url."""
@@ -90,26 +190,18 @@ class KinoDeClient:
             spc_id = cinema.get("spcId")
             url = cinema.get("url")  # Check if API provides this
             if spc_id and url:
-                cinema_urls[spc_id] = url
+                cinema_urls[str(spc_id)] = url
 
         return cinema_urls
 
-    def _extract_all_titles(self) -> list[str]:
-        """Get all movie titles currently showing in this city."""
-        titles = set()
-        for spc_id in self._cinema_spc_ids:
-            cinema_data = self._fetch_cinema_showtimes(spc_id)
-            for movie in cinema_data.get("movies", []):
-                titles.add(movie.get("title"))
-        return list(titles)
-
     def _fetch_overview(self) -> dict[str, Any]:
-        """Fetch the city/cinema overview from endpoint 1."""
         response = self._client.get(
             f"{self.OVERVIEW_BASE_URL}/api/cinema-program/entity"
         )
         response.raise_for_status()
-        return response.json()
+
+        overview = _OverviewResponse.model_validate(response.json())
+        return overview.model_dump(mode="json")
 
     def _find_cinemas_for_city(
         self, overview: dict[str, Any], city_name: str
@@ -144,83 +236,69 @@ class KinoDeClient:
                 spc_id = cinema.get("spcId")
                 name = cinema.get("name")
                 if spc_id and name:
-                    cinemas_dict[spc_id] = name
+                    cinemas_dict[str(spc_id)] = name
 
         return cinemas_dict
 
-    # --- ReleaseChecker: Callable[[str], bool] ---
-    def is_released(self, movie_name: str) -> bool:
-        """Check if movie is released by looking for it in current showtimes.
-
-        Returns True if the movie appears in showtimes for any cinema, False otherwise.
-        """
-        from title_resolver import TitleResolver
-
-        # Resolve the title first (English → German, handle typos)
-        try:
-            resolver = TitleResolver()
-            movie_name, _ = resolver.resolve_title(
-                movie_name, self._all_available_titles
-            )
-            logger.info("Resolved movie title to: %s", movie_name)
-        except ValueError as exc:
-            logger.warning("Could not resolve title: %s", exc)
-            # Continue with original input if resolution fails
-
-        wanted = movie_name.casefold()
-
-        for _, spc_id in enumerate(self._cinema_spc_ids):
-            try:
-                cinema_data = self._fetch_cinema_showtimes(spc_id)
-                movies = cinema_data.get("movies", [])
-
-                for movie in movies:
-                    if movie.get("title", "").casefold() == wanted:
-                        logger.info("Movie '%s' found in cinema showtimes", movie_name)
-                        return True
-            except (ValueError, RuntimeError, httpx.HTTPError) as exc:
-                logger.debug("Error checking showtimes for cinema %s: %s", spc_id, exc)
-                continue
-
-        logger.info("Movie '%s' not found in any cinema showtimes", movie_name)
-        return False
-
     def _fetch_cinema_showtimes(self, spc_id: str) -> dict[str, Any]:
-        """Fetch showtimes for a single cinema from endpoint 2."""
         response = self._client.get(f"{self.SHOWTIMES_BASE_URL}/api/cinema/{spc_id}/")
         response.raise_for_status()
-        return response.json()
+
+        cinema = _CinemaResponse.model_validate(response.json())
+        return cinema.model_dump(mode="json")
 
     # --- ListingsScraper: Callable[[str, str], list[CinemaShowtime]] ---
-    def scrape_listings(self, movie_name: str, city: str) -> list[CinemaShowtime]:
-        """Scrape showtimes for a movie across all cinemas in the city.
-
-        Returns a list of CinemaShowtime objects, deduplicated by cinema/language combo.
-        """
+    def scrape_listings(self, movie_name: str, city: str) -> ScrapeResult:
+        """Search cinema snapshots and report incomplete coverage."""
         from title_resolver import TitleResolver
 
-        # Resolve the title (English → German, handle typos)
-        try:
-            resolver = TitleResolver()
-            resolved_title, _ = resolver.resolve_title(
-                movie_name, self._all_available_titles
-            )
-            logger.info("Resolved '%s' to '%s'", movie_name, resolved_title)
-            movie_name = resolved_title
-        except ValueError as exc:
-            logger.warning("Could not resolve title '%s': %s", movie_name, exc)
-            # Return empty list instead of continuing with unresolved title
-            return []
+        cinema_snapshots: dict[str, dict[str, Any]] = {}
+        failed_cinemas: set[str] = set()
 
-        wanted = movie_name.casefold()
+        for spc_id, cinema_name in self._cinema_spc_ids.items():
+            try:
+                data = self._fetch_cinema_showtimes(spc_id)
+                if not isinstance(data.get("movies"), list) or not isinstance(
+                    data.get("showtimes"), list
+                ):
+                    raise CinemaSearchError("Invalid cinema response")
+
+                cinema_snapshots[spc_id] = data
+            except (httpx.HTTPError, ValueError, CinemaSearchError) as exc:
+                failed_cinemas.add(cinema_name)
+                logger.warning(
+                    "Could not load cinema '%s' (%s)",
+                    cinema_name,
+                    type(exc).__name__,
+                )
+
+        if not cinema_snapshots:
+            raise CinemaSearchError(
+                "No cinema data could be loaded. Please try again later."
+            )
+
+        available_titles: set[str] = set()
+        for data in cinema_snapshots.values():
+            for movie in data["movies"]:
+                title = movie.get("title")
+                if isinstance(title, str) and title:
+                    available_titles.add(title)
+
+        resolver = TitleResolver()
+        resolved_title, _ = resolver.resolve_title(movie_name, sorted(available_titles))
+        wanted = resolved_title.casefold()
+
         # Now key includes spc_id for URL lookup
         listings: dict[
             tuple[str, str, LanguageVersion | None], dict[str, list[str]]
         ] = {}  # (spc_id, cinema, version) -> {date -> [times]}
 
         for spc_id, cinema_name in self._cinema_spc_ids.items():
+            if spc_id not in cinema_snapshots:
+                continue
+
             try:
-                cinema_data = self._fetch_cinema_showtimes(spc_id)
+                cinema_data = cinema_snapshots[spc_id]
 
                 # Find the movie in this cinema's list
                 movie_id = None
@@ -253,21 +331,22 @@ class KinoDeClient:
                                 dt_german = dt.astimezone(german_tz)
                                 date_part = dt_german.strftime("%Y-%m-%d")
                                 time_part = dt_german.strftime("%H:%M")
-                            except ValueError:
-                                continue
+                            except ValueError as exc:
+                                raise CinemaSearchError(
+                                    "Invalid screening timestamp"
+                                ) from exc
 
                         # Parse language version from the version array
-                        version_array = showtime.get("version", [])
-                        language_version = None
-                        if version_array:
-                            for ver_label in version_array:
-                                parsed = parse_language_version(ver_label)
-                                if parsed is not None:
-                                    language_version = parsed
-                                    break
-                        else:
-                            # Empty version array -> use default (which is now "DE")
-                            language_version = parse_language_version("")
+                        version_array = showtime.get("version")
+                        if version_array is None:
+                            version_array = []
+
+                        if not isinstance(version_array, list) or not all(
+                            isinstance(label, str) for label in version_array
+                        ):
+                            raise CinemaSearchError("Invalid screening language labels")
+
+                        language_version = parse_language_version(version_array)
 
                         # Group by language version
                         if time_part and date_part:
@@ -289,9 +368,12 @@ class KinoDeClient:
                             listings[key][date] = []
                         listings[key][date].extend(times)
 
-            except (ValueError, RuntimeError) as exc:
+            except (ValueError, CinemaSearchError) as exc:
+                failed_cinemas.add(cinema_name)
                 logger.warning(
-                    "Error fetching showtimes for cinema %s: %s", cinema_name, exc
+                    "Could not process cinema '%s' (%s)",
+                    cinema_name,
+                    type(exc).__name__,
                 )
                 continue
 
@@ -299,19 +381,24 @@ class KinoDeClient:
         result = [
             CinemaShowtime(
                 cinema_name=cinema_name,
-                showtimes=sorted(
-                    {t for times_list in dates_dict.values() for t in times_list}
-                ),
                 language_version=language_version,
                 cinema_url=self._cinema_urls.get(spc_id),
-                dates=sorted(dates_dict.keys()),
                 showtimes_by_date={
                     date: sorted(set(times)) for date, times in dates_dict.items()
                 },
             )
             for (spc_id, cinema_name, language_version), dates_dict in sorted(
-                listings.items(), key=lambda x: (x[0][1], x[0][2] or "")
+                listings.items(),
+                key=lambda item: (item[0][1], item[0][2] or ""),
             )
         ]
 
-        return result
+        if len(failed_cinemas) == len(self._cinema_spc_ids):
+            raise CinemaSearchError(
+                "No cinema data could be processed. Please try again later."
+            )
+
+        return ScrapeResult(
+            listings=result,
+            failed_cinemas=sorted(failed_cinemas),
+        )

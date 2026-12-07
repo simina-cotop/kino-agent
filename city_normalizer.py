@@ -1,7 +1,10 @@
 """Normalize user city input to official kino.de city names."""
 
 import logging
+from collections.abc import Sequence
 from difflib import get_close_matches
+from types import TracebackType
+from typing import Self
 
 import httpx
 
@@ -13,34 +16,76 @@ class CityNormalizer:
 
     BASE_URL = "https://www.kino.de"
 
-    def __init__(self, timeout_s: float = 10.0):
-        self._client = httpx.Client(
-            base_url=self.BASE_URL,
-            timeout=timeout_s,
-            headers={"User-Agent": "kino-agent/0.1 (personal project)"},
+    def __init__(
+        self,
+        timeout_s: float = 10.0,
+        *,
+        http_client: httpx.Client | None = None,
+        city_names: Sequence[str] | None = None,
+    ) -> None:
+        self._owns_client: bool = http_client is None
+        self._client: httpx.Client = (
+            http_client
+            if http_client is not None
+            else httpx.Client(
+                timeout=timeout_s,
+                headers={"User-Agent": "kino-agent/0.1 (personal project)"},
+            )
         )
         self._cities: dict[str, str] | None = (
-            None  # maps lowercase name → official name
+            {name.casefold(): name for name in city_names}
+            if city_names is not None
+            else None
         )
 
+    def close(self) -> None:
+        if self._owns_client:
+            self._client.close()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def get_city_names(self) -> list[str]:
+        """Return official city names without exposing the internal mapping."""
+        return sorted(self._fetch_cities().values())
+
     def _fetch_cities(self) -> dict[str, str]:
-        """Fetch all cities from kino.de and return name mapping."""
         if self._cities is not None:
             return self._cities
 
-        response = self._client.get("/api/cinema-program/entity")
+        response = self._client.get(f"{self.BASE_URL}/api/cinema-program/entity")
         response.raise_for_status()
         data = response.json()
 
-        # Build mapping: lowercase name → official name
-        self._cities = {}
-        for city in data.get("cities", []):
-            official_name = city.get("name", "")
-            if official_name:
-                self._cities[official_name.casefold()] = official_name
+        if not isinstance(data, dict):
+            raise TypeError("Invalid city-list response")
 
-        logger.info("Loaded %d cities from kino.de", len(self._cities))
-        return self._cities
+        entries = data.get("cities")
+        if not isinstance(entries, list):
+            raise TypeError("Invalid city-list response")
+
+        cities: dict[str, str] = {}
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise TypeError("Invalid city entry")
+
+            name = entry.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("Invalid city name")
+
+            cities[name.casefold()] = name
+
+        self._cities = cities
+        return cities
 
     def normalize(self, user_input: str) -> str:
         """
@@ -56,7 +101,7 @@ class CityNormalizer:
             ValueError: If city not found
         """
         cities = self._fetch_cities()
-        wanted = user_input.casefold()
+        wanted = user_input.strip().casefold()
 
         # Exact match (case-insensitive)
         if wanted in cities:

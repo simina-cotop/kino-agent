@@ -1,50 +1,76 @@
+from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, Field
-
-# ==========================================
-# DATA SCHEMAS (Pydantic)
-# ==========================================
+from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 # A Literal instead of a free-form str means an invalid tag such as "English"
 # is rejected by Pydantic at construction time rather than slipping through.
-LanguageVersion = Literal["OV", "OmU", "DE"]
+LanguageVersion = Literal["OV", "OmU", "OmEU", "DE", "Unknown"]
 
 
-# OV  = original version, no subtitles
-# OmU = original version with German subtitles
-# These are the only versions we surface to the user; DE (dubbed) is dropped.
-ORIGINAL_VERSIONS: frozenset[LanguageVersion] = frozenset({"OV", "OmU"})
+# OV: original audio, no subtitles indicated.
+# OmU: original audio with subtitles; language not specified.
+# OmEU: original audio with English subtitles.
+# DE and Unknown are excluded from original-version results.
+ORIGINAL_VERSIONS: frozenset[LanguageVersion] = frozenset({"OV", "OmU", "OmEU"})
 
 
 # Explicit status instead of overloading an error string: routers branch on
 # this, and callers can switch on it without parsing messages.
-ScheduleStatus = Literal["ok", "unreleased", "upcoming", "past", "invalid_data"]
+ScheduleStatus = Literal[
+    "ok",
+    "unreleased",
+    "upcoming",
+    "past",
+    "no_screenings",
+    "invalid_data",
+    "title_not_found",
+    "ambiguous_title",
+    "metadata_unavailable",
+    "search_failed",
+]
+
+
+class MovieMetadata(BaseModel):
+    tmdb_id: int
+    german_title: str
+    german_theatrical_release_date: date | None = None
 
 
 class CinemaShowtime(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     cinema_name: str = Field(
         description="Name of the theater, e.g., CineStar Metropolis"
     )
-    showtimes: list[str] = Field(description="List of times, e.g., ['17:30', '20:15']")
-    # None models a scraper that failed to pick up the tag. Validation catches
-    # it and triggers a retry, so downstream nodes can rely on a real value.
     language_version: LanguageVersion | None = Field(
         default=None,
-        description="OV, OmU, or DE. None if the scraper could not determine it.",
+        description=(
+            "OV, OmU, OmEU, DE, or Unknown. None indicates missing classification data."
+        ),
     )
-    cinema_url: str | None = Field(
-        default=None,
-        description="URL to the cinema's kino.de page",
-    )
-    dates: list[str] = Field(
-        default_factory=list,
-        description="List of dates when showtimes are available, e.g., ['2026-11-21', '2026-11-22']",
-    )
+    cinema_url: str | None = None
     showtimes_by_date: dict[str, list[str]] = Field(
         default_factory=dict,
-        description="Map of date -> list of times, e.g., {'2026-11-21': ['17:00', '19:30']}",
+        description="Screening dates mapped to local Europe/Berlin times.",
     )
+
+    @computed_field
+    @property
+    def dates(self) -> list[str]:
+        return sorted(self.showtimes_by_date)
+
+    @computed_field
+    @property
+    def showtimes(self) -> list[str]:
+        return sorted(
+            {time for times in self.showtimes_by_date.values() for time in times}
+        )
+
+
+class ScrapeResult(BaseModel):
+    listings: list[CinemaShowtime] = Field(default_factory=list)
+    failed_cinemas: list[str] = Field(default_factory=list)
 
 
 class CinemaSchedule(BaseModel):
@@ -56,5 +82,7 @@ class CinemaSchedule(BaseModel):
     message: str = ""
     release_date: str | None = Field(
         default=None,
-        description="Movie release date from TMDb (YYYY-MM-DD format), if available",
+        description="Earliest known German theatrical release date (YYYY-MM-DD).",
     )
+    warnings: list[str] = Field(default_factory=list)
+    failed_cinemas: list[str] = Field(default_factory=list)

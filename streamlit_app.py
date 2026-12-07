@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import httpx
 import streamlit as st
 
 from city_normalizer import CityNormalizer
@@ -31,61 +32,54 @@ st.set_page_config(
 st.title("\U0001f3ac OV/OmU Cinema Finder")
 
 
-@st.cache_resource
-def get_city_normalizer():
-    """Cache city normalizer to avoid repeated API calls."""
-    return CityNormalizer()
+@st.cache_data(ttl=3600)
+def get_all_cities() -> list[str]:
+    """Cache city names, not an open HTTP client."""
+    with CityNormalizer() as normalizer:
+        return normalizer.get_city_names()
 
 
-@st.cache_resource
-def get_all_cities():
-    """Cache all available cities."""
-    normalizer = get_city_normalizer()
-    return sorted(normalizer._fetch_cities().values())
-
-
-def search_movie_in_city(city: str, movie_title: str) -> CinemaSchedule | None:
+def search_movie_in_city(city: str, movie_title: str) -> CinemaSchedule:
     """Search for a movie in a single city."""
     try:
-        client = KinoDeClient(city_name=city)
-        agent = build_kino_agent(
-            is_released=client.is_released,
-            scrape_listings=client.scrape_listings,
-            retry_backoff_s=0.0,
+        with KinoDeClient(city_name=city) as client:
+            agent = build_kino_agent(
+                scrape_listings=client.scrape_listings,
+                retry_backoff_s=0.0,
+            )
+            return agent.find_original_screenings(movie_title, city)
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        logger.warning(
+            "Search initialization failed for %s (%s)",
+            city,
+            type(exc).__name__,
         )
-        return agent.find_original_screenings(movie_title, city)
-    except ValueError as e:
-        logger.error(f"Error searching for '{movie_title}' in {city}: {e}")
-        return None
-    except RuntimeError as e:
-        logger.error(f"Agent error for '{movie_title}' in {city}: {e}")
-        return None
+        return CinemaSchedule(
+            movie_name=movie_title,
+            city=city,
+            status="search_failed",
+            message="Cinema data could not be loaded. Please try again later.",
+        )
 
 
 def display_schedule(schedule: CinemaSchedule, city: str) -> None:
     """Display a single city's results."""
-    if schedule.status == "unreleased":
-        logger.info("unreleased")
-        st.warning(f"**{city}**: {schedule.message}")
-        return
+    for warning in schedule.warnings:
+        st.warning(f"**{city}**: {warning}")
 
-    if schedule.status == "upcoming":
-        logger.info("upcoming")
-        st.info(f"**{city}**: {schedule.message}")
-        return
+    if schedule.failed_cinemas:
+        names = ", ".join(schedule.failed_cinemas)
+        st.warning(f"**{city}**: Results are incomplete. Could not check: {names}.")
 
-    if schedule.status == "past":
-        logger.info("past")
+    if schedule.status in ("upcoming", "past", "no_screenings"):
         st.info(f"**{city}**: {schedule.message}")
         return
 
     if schedule.status != "ok":
-        logger.info("ok")
         st.warning(f"**{city}**: {schedule.message}")
         return
 
     if not schedule.listings:
-        logger.info("misc")
         st.info(f"**{city}**: No OV/OmU screenings found for '{schedule.movie_name}'")
         return
 
@@ -118,9 +112,10 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
                     version_listings[version] = listing
 
             tab_names = [
-                "\U0001f3a5 OV" if v == "OV" else "\U0001f4c4 OmU"
-                for v in sorted(version_listings.keys())
+                "\U0001f3a5 OV" if version == "OV" else f"\U0001f4c4 {version}"
+                for version in sorted(version_listings)
             ]
+
             tabs = st.tabs(tab_names)
 
             for tab, version in zip(tabs, sorted(version_listings.keys())):
@@ -148,21 +143,24 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
                         st.markdown(f"**{date_label}**")
 
                         # Display times as columns/badges
-                        # Display times as columns/badges
-                        cols = st.columns(min(len(times), 2), gap="small")
+
+                        cols = st.columns(len(times), gap="small")
+
                         for col, time in zip(cols, times):
                             with col:
                                 if date_obj < today:
-                                    st.markdown(
-                                        f"<small>~~{time}~~</small>",
-                                        unsafe_allow_html=True,
-                                    )
+                                    st.markdown(f"~~{time}~~")
                                 else:
                                     st.markdown(
-                                        f"<div style='background-color: #E8E8E8; padding: 8px 12px; border-radius: 4px; text-align: center; font-size: 14px; font-weight: 500; color: black;'>{time}</div>",
+                                        f"<div style='background-color: #E8E8E8; "
+                                        "padding: 8px 12px; border-radius: 4px; "
+                                        "text-align: center; font-size: 14px; "
+                                        "font-weight: 500; color: black;'>"
+                                        f"{time}</div>",
                                         unsafe_allow_html=True,
                                     )
-                        st.write("")
+
+                    st.write("")
 
 
 # Main UI
@@ -213,8 +211,8 @@ with st.sidebar:
             key="city_selector",
         )
 
-    except ValueError as e:
-        st.error(f"Failed to load cities: {e}")
+    except ValueError, RuntimeError, httpx.HTTPError:
+        st.error("The city list could not be loaded. Please try again later.")
         selected_cities = []
 
     search_button = st.button(
@@ -278,25 +276,23 @@ if search_button:
                         display_schedule(ok_results[city], city)
 
                 if other_results:
-                    # Show past/upcoming separately without "Other Cities" heading
-                    past_upcoming = {
-                        k: v
-                        for k, v in other_results.items()
-                        if v.status in ("past", "upcoming")
+                    informational_results = {
+                        city: schedule
+                        for city, schedule in other_results.items()
+                        if schedule.status in ("past", "upcoming", "no_screenings")
                     }
-                    for city in sorted(past_upcoming.keys()):
-                        display_schedule(past_upcoming[city], city)
+                    for city in sorted(informational_results):
+                        display_schedule(informational_results[city], city)
 
-                    # Only show "Other Cities" section for actual errors
-                    non_status_errors = {
-                        k: v
-                        for k, v in other_results.items()
-                        if v.status not in ("past", "upcoming")
+                    error_results = {
+                        city: schedule
+                        for city, schedule in other_results.items()
+                        if schedule.status not in ("past", "upcoming", "no_screenings")
                     }
-                    if non_status_errors:
+                    if error_results:
                         st.subheader("Other Cities")
-                        for city in sorted(non_status_errors.keys()):
-                            display_schedule(non_status_errors[city], city)
+                        for city in sorted(error_results):
+                            display_schedule(error_results[city], city)
 
             if errors:
                 st.markdown("---")
@@ -318,8 +314,9 @@ else:
 
     ### What you'll see:
 
-    - **OV** (Originalversion): Original language, no subtitles
-    - **OmU** (Original mit Untertiteln): Original language, German subtitles
+    - **OV** (Originalversion): Original audio, no subtitles indicated
+    - **OmU** (Original mit Untertiteln): Original audio with subtitles; language not specified
+    - **OmEU**: Original audio with English subtitles
 
     > Note: Dubbed versions (German) are filtered out by default.
 

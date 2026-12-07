@@ -4,28 +4,29 @@ Find original-version (OV / OmU) cinema showtimes across German cities.
 
 ## Features
 
-- **Multi-language search**: Enter movie titles in English or German
-- **Fuzzy matching**: Automatically handles typos and finds close matches
-- **TMDb integration**: Leverages The Movie Database for title translation and release date lookup
-- **Multi-city search**: Search across multiple German cities simultaneously with parallel processing
-- **Smart filtering**: Only shows original-version (OV) and German-subtitled (OmU) screenings; dubbed versions are filtered out
-- **Release date detection**: Automatically classifies movies as:
-  - **Current**: Active OV/OmU screenings available
-  - **Upcoming**: Movie has future showtimes but no OV/OmU versions yet
-  - **Past**: Movie is no longer showing in German cinemas
-- **Real-time data**: Fetches live showtimes from kino.de
-- **Cinema links**: Direct links to each cinema's kino.de page
+- **Original-version filtering**: Shows OV, OmU, and OmEU screenings; German/dubbed and unknown-language screenings are excluded.
+- **German release metadata**: Uses TMDb's German theatrical release dates when available.
+- **Clear search outcomes**:
+  - Shows available future original-version screenings.
+  - Identifies upcoming releases when a future German theatrical date is known.
+  - Reports historical screenings separately from searches with no listings.
+  - Warns when cinema coverage is incomplete or an external service fails.
 
 ## What You'll See
 
-- **OV** (Originalversion): Original language, no subtitles
-- **OmU** (Original mit Untertiteln): Original language, German subtitles
+- **OV**: Original audio, no subtitles indicated.
+- **OmU**: Original audio with subtitles; subtitle language not specified.
+- **OmEU**: Original audio with English subtitles.
+
+A past release date does not prove that a movie's cinema run has ended.
+When no listings are available, the app reports what it found rather than
+assuming the movie is no longer showing everywhere.
 
 ## Installation
 
 ### Prerequisites
 
-- Python 3.11 or higher
+- Python 3.14 or higher
 - `uv` package manager ([install here](https://docs.astral.sh/uv/getting-started/installation/))
 
 ### Setup
@@ -33,7 +34,7 @@ Find original-version (OV / OmU) cinema showtimes across German cities.
 1. Clone or download the repository:
 
    ```bash
-   git clone https://github.com/yourusername/kino-agent.git
+   git clone https://github.com/simina-cotop/kino-agent.git
    cd kino-agent
    ```
 
@@ -41,13 +42,12 @@ Find original-version (OV / OmU) cinema showtimes across German cities.
    `uv sync`
 
 3. Get a free TMDb API key at [themoviedb.org/settings/api](https://themoviedb.org/settings/api)
-
-- Create a free account
-- Request an API key (free tier available)
+   - Create a free account
+   - Request an API key (free tier available)
 
 4. Create a `.env` file in the project root:
 
-```
+```dotenv
    TMDB_API_KEY=your_api_key_here
 ```
 
@@ -87,7 +87,7 @@ User Input → Title Resolver → German Title + Release Date → KinoDeClient �
 - `kino_agent.py`: LangGraph pipeline for data validation and filtering
 - `scrapers.py`: kino.de API client for fetching live showtimes
 - `title_resolver.py`: TMDb integration for English→German title translation
-- `city_normalizer.py`: Fuzzy city name matching (862 German cities)
+- `city_normalizer.py`: Fuzzy city name matching (cities available through kino.de)
 - `models.py`: Pydantic data models for type safety
 
 ### Technology Stack
@@ -113,8 +113,7 @@ uv run pre-commit run --all-files
 ## Limitations & Notes
 
 - **Coverage**: Only searches German cinemas (via kino.de)
-- **Language versions**: Only OV and OmU are shown; dubbed (DE) versions are filtered
-- **Rate limiting**: The app respects kino.de's rate limits with polite delays
+- **Language versions**: Only OV, OmU and OmeU are shown; unknown-language screenings are excluded
 - **Data freshness**: Showtimes are fetched live from kino.de
 - **Timezone**: All times are converted to Europe/Berlin
 
@@ -128,9 +127,7 @@ uv run pre-commit run --all-files
 
 ### "Movie not found"
 
-- Try different title variations (English/German)
-- The title may not be in German cinemas yet
-- Check if it's showing only as dubbed (DE)
+- Title could not be uniquely identified
 
 ### "No OV/OmU screenings found"
 
@@ -140,7 +137,7 @@ uv run pre-commit run --all-files
 
 ## License
 
-MIT License. See LICENSE file for details.
+MIT License. See LICENSE file for details. TODO
 
 ## Acknowledgments
 
