@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from models import MovieCandidate, MovieMetadata
+from models import CinemaSchedule, MovieCandidate, MovieMetadata
 
 
 @dataclass
@@ -10,6 +10,14 @@ class MovieSearchState:
     searched: bool = False
     selected_id: int | None = None
     metadata: MovieMetadata | None = None
+    results: dict[str, CinemaSchedule] = field(default_factory=dict)
+    errors: list[str] = field(default_factory=list)
+    results_title: str | None = None
+
+    def reopen_suggestions(self) -> None:
+        """Clear the selection without discarding completed results."""
+        self.metadata = None
+        self.selected_id = None
 
 
 def unique_exact_candidate(

@@ -280,7 +280,7 @@ with st.sidebar:
         or cast(MovieSearchState, st.session_state["movie_search"]).query != query
     ):
         st.session_state["movie_search"] = MovieSearchState(query=query)
-        st.session_state.pop("movie_candidate_choice", None)
+        st.session_state["movie_candidate_choice"] = None
 
     movie_search = cast(MovieSearchState, st.session_state["movie_search"])
 
@@ -334,7 +334,7 @@ with st.sidebar:
                 requested_movie_id = candidate.tmdb_id
 
         else:
-            st.info("Please choose the movie you mean before searching showtimes.")
+            st.info("Please choose the desired movie before searching showtimes.")
 
             labels = {
                 candidate.tmdb_id: candidate_label(candidate)
@@ -409,24 +409,21 @@ with st.sidebar:
             "Choose another suggested movie",
             key="change_selected_movie",
         ):
-            movie_search.metadata = None
-            movie_search.selected_id = None
-            st.session_state.pop("movie_candidate_choice", None)
+            movie_search.reopen_suggestions()
+            st.session_state["movie_candidate_choice"] = None
             st.rerun()
 
 # Main content area
 # Main content area
 if run_search and selected_movie is not None:
-    if not movie_title:
-        st.error("\U0001f6ab Please enter a movie title")
-    elif not selected_cities:
-        st.error("\U0001f6ab Please select at least one city")
+    if not selected_cities:
+        st.error("🚫 Please select at least one city")
     else:
         progress_bar = st.progress(0)
         status_text = st.empty()
 
-        results = {}
-        errors = []
+        results: dict[str, CinemaSchedule] = {}
+        errors: list[str] = []
 
         with ThreadPoolExecutor(max_workers=3) as executor:
             futures = {
@@ -437,13 +434,9 @@ if run_search and selected_movie is not None:
             for completed, future in enumerate(as_completed(futures), start=1):
                 city = futures[future]
                 try:
-                    schedule = future.result()
-                    if schedule:
-                        results[city] = schedule
-                    else:
-                        errors.append(f"{city}: Could not retrieve results")
-                except (ValueError, RuntimeError) as e:
-                    errors.append(f"{city}: {e!s}")
+                    results[city] = future.result()
+                except (ValueError, RuntimeError) as exc:
+                    errors.append(f"{city}: {exc!s}")
 
                 progress_bar.progress(completed / len(selected_cities))
                 status_text.text(
@@ -453,48 +446,71 @@ if run_search and selected_movie is not None:
         progress_bar.empty()
         status_text.empty()
 
-        st.subheader(f"Results for '{selected_movie.german_title}'")
+        movie_search.results = results
+        movie_search.errors = errors
+        movie_search.results_title = selected_movie.german_title
 
-        if not results and errors:
-            st.error("\U0001f6ab Could not retrieve results from any city")
-            for error in errors:
-                st.write(f"- {error}")
-        else:
-            if results:
-                ok_results = {k: v for k, v in results.items() if v.status == "ok"}
-                other_results = {k: v for k, v in results.items() if v.status != "ok"}
+if movie_search.results_title is not None:
+    st.subheader(f"Results for '{movie_search.results_title}'")
 
-                if ok_results:
-                    st.success(
-                        f"\U00002705 Found showtimes in {len(ok_results)} city/cities"
-                    )
-                    for city in sorted(ok_results.keys()):
-                        display_schedule(ok_results[city], city)
+    if selected_movie is None:
+        st.info(
+            "These are the previous movie's results. "
+            "Choose and confirm another suggestion to replace them."
+        )
+    elif not run_search:
+        st.caption(
+            "Results from the last completed search. "
+            "Click Search Showtimes to refresh or apply city changes."
+        )
 
-                if other_results:
-                    informational_results = {
-                        city: schedule
-                        for city, schedule in other_results.items()
-                        if schedule.status in ("past", "upcoming", "no_screenings")
-                    }
-                    for city in sorted(informational_results):
-                        display_schedule(informational_results[city], city)
+    results = movie_search.results
+    errors = movie_search.errors
 
-                    error_results = {
-                        city: schedule
-                        for city, schedule in other_results.items()
-                        if schedule.status not in ("past", "upcoming", "no_screenings")
-                    }
-                    if error_results:
-                        st.subheader("Other Cities")
-                        for city in sorted(error_results):
-                            display_schedule(error_results[city], city)
+    if not results and errors:
+        st.error("🚫 Could not retrieve results from any city")
+        for error in errors:
+            st.write(error)
+    else:
+        ok_results = {
+            city: schedule
+            for city, schedule in results.items()
+            if schedule.status == "ok"
+        }
+        other_results = {
+            city: schedule
+            for city, schedule in results.items()
+            if schedule.status != "ok"
+        }
 
-            if errors:
-                st.markdown("---")
-                with st.expander("\U000026a0 Errors"):
-                    for error in errors:
-                        st.write(f"- {error}")
+        if ok_results:
+            st.success(f"✅ Found showtimes in {len(ok_results)} city/cities")
+            for city in sorted(ok_results):
+                display_schedule(ok_results[city], city)
+
+        informational_results = {
+            city: schedule
+            for city, schedule in other_results.items()
+            if schedule.status in ("past", "upcoming", "no_screenings")
+        }
+        for city in sorted(informational_results):
+            display_schedule(informational_results[city], city)
+
+        error_results = {
+            city: schedule
+            for city, schedule in other_results.items()
+            if schedule.status not in ("past", "upcoming", "no_screenings")
+        }
+        if error_results:
+            st.subheader("Other Cities")
+            for city in sorted(error_results):
+                display_schedule(error_results[city], city)
+
+        if errors:
+            st.markdown("---")
+            with st.expander("⚠ Errors"):
+                for error in errors:
+                    st.write(error)
 
 elif not movie_search.searched:
     st.markdown(

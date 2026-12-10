@@ -1,4 +1,4 @@
-from models import MovieCandidate
+from models import CinemaSchedule, MovieCandidate, MovieMetadata
 from movie_selection import (
     MovieSearchState,
     candidate_label,
@@ -78,3 +78,36 @@ def test_new_query_state_has_no_previous_selection() -> None:
     assert state.metadata is None
     assert state.selected_id is None
     assert not state.searched
+
+
+def test_reopening_suggestions_preserves_completed_results() -> None:
+    candidate = MovieCandidate(
+        tmdb_id=123,
+        title="Example Movie",
+    )
+    schedule = CinemaSchedule(
+        movie_name="Example Movie",
+        city="Berlin",
+        status="no_screenings",
+    )
+    state = MovieSearchState(
+        query="example",
+        candidates=[candidate],
+        searched=True,
+        selected_id=123,
+        metadata=MovieMetadata(
+            tmdb_id=123,
+            german_title="Example Movie",
+        ),
+        results={"Berlin": schedule},
+        results_title="Example Movie",
+    )
+
+    state.reopen_suggestions()
+
+    assert state.metadata is None
+    assert state.selected_id is None
+    assert state.candidates == [candidate]
+    assert state.searched
+    assert state.results == {"Berlin": schedule}
+    assert state.results_title == "Example Movie"
