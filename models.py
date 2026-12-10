@@ -31,6 +31,13 @@ ScheduleStatus = Literal[
 ]
 
 
+class MovieCandidate(BaseModel):
+    tmdb_id: int
+    title: str
+    original_title: str = ""
+    release_year: int | None = None
+
+
 class MovieMetadata(BaseModel):
     tmdb_id: int
     german_title: str

@@ -375,3 +375,39 @@ def test_same_name_cinemas_keep_distinct_ids_and_showtimes() -> None:
         "a": {"2030-06-15": ["20:00"]},
         "b": {"2030-06-15": ["21:00"]},
     }
+
+
+def test_selected_movie_bypasses_original_query(
+    cinema_client: KinoDeClient,
+) -> None:
+    selected_movie = MovieMetadata(
+        tmdb_id=456,
+        german_title="Example Movie",
+    )
+
+    result = cinema_client.scrape_listings(
+        "an informal query",
+        "Frankfurt am Main",
+        selected_movie=selected_movie,
+    )
+
+    assert len(result.listings) == 2
+    assert result.failed_cinemas == []
+
+
+def test_selected_movie_is_not_replaced_by_available_title(
+    cinema_client: KinoDeClient,
+) -> None:
+    selected_movie = MovieMetadata(
+        tmdb_id=456,
+        german_title="Example Movie: Part Three",
+    )
+
+    result = cinema_client.scrape_listings(
+        "Example Movie",
+        "Frankfurt am Main",
+        selected_movie=selected_movie,
+    )
+
+    assert result.listings == []
+    assert result.failed_cinemas == []

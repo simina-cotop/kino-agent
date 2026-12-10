@@ -7,16 +7,24 @@ and view OV/OmU (original-version) cinema showtimes.
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from typing import cast
 from zoneinfo import ZoneInfo
 
 import httpx
 import streamlit as st
 
 from city_normalizer import CityNormalizer
+from errors import MetadataUnavailableError
 from kino_agent import CinemaSchedule, build_kino_agent
 from logging_config import configure_logging
-from models import CinemaShowtime
+from models import CinemaShowtime, MovieMetadata, ScrapeResult
+from movie_selection import (
+    MovieSearchState,
+    candidate_label,
+    unique_exact_candidate,
+)
 from scrapers import KinoDeClient
+from title_resolver import TitleResolver
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -39,15 +47,35 @@ def get_all_cities() -> list[str]:
         return normalizer.get_city_names()
 
 
-def search_movie_in_city(city: str, movie_title: str) -> CinemaSchedule:
-    """Search for a movie in a single city."""
+def search_movie_in_city(
+    city: str,
+    selected_movie: MovieMetadata,
+) -> CinemaSchedule:
+    """Search using the confirmed movie, without resolving its title again."""
     try:
         with KinoDeClient(city_name=city) as client:
+
+            def scrape_selected(
+                movie_name: str,
+                search_city: str,
+            ) -> ScrapeResult:
+                return client.scrape_listings(
+                    movie_name,
+                    search_city,
+                    selected_movie=selected_movie,
+                )
+
+            def selected_metadata(
+                _movie_name: str,
+            ) -> MovieMetadata:
+                return selected_movie
+
             agent = build_kino_agent(
-                scrape_listings=client.scrape_listings,
+                scrape_listings=scrape_selected,
+                metadata_lookup=selected_metadata,
                 retry_backoff_s=0.0,
             )
-            return agent.find_original_screenings(movie_title, city)
+            return agent.find_original_screenings(selected_movie.german_title, city)
     except (ValueError, RuntimeError, httpx.HTTPError) as exc:
         logger.warning(
             "Search initialization failed for %s (%s)",
@@ -55,7 +83,7 @@ def search_movie_in_city(city: str, movie_title: str) -> CinemaSchedule:
             type(exc).__name__,
         )
         return CinemaSchedule(
-            movie_name=movie_title,
+            movie_name=selected_movie.german_title,
             city=city,
             status="search_failed",
             message="Cinema data could not be loaded. Please try again later.",
@@ -245,9 +273,150 @@ with st.sidebar:
     search_button = st.button(
         "\U0001f50d Search Showtimes", type="primary", use_container_width=True
     )
+    query = movie_title.strip()
+
+    if (
+        "movie_search" not in st.session_state
+        or cast(MovieSearchState, st.session_state["movie_search"]).query != query
+    ):
+        st.session_state["movie_search"] = MovieSearchState(query=query)
+        st.session_state.pop("movie_candidate_choice", None)
+
+    movie_search = cast(MovieSearchState, st.session_state["movie_search"])
+
+    run_search = False
+    requested_movie_id: int | None = None
+
+    if search_button:
+        if not query:
+            st.error("🚫 Please enter a movie title")
+            st.stop()
+
+        if not selected_cities:
+            st.error("🚫 Please select at least one city")
+            st.stop()
+
+        if movie_search.metadata is not None:
+            run_search = True
+        else:
+            try:
+                with st.spinner("Finding movies…"):
+                    movie_search.candidates = TitleResolver().search_candidates(query)
+                movie_search.searched = True
+            except MetadataUnavailableError as exc:
+                st.error(str(exc))
+                st.stop()
+
+            exact_candidate = unique_exact_candidate(query, movie_search.candidates)
+            if exact_candidate is not None:
+                requested_movie_id = exact_candidate.tmdb_id
+
+    if (
+        movie_search.searched
+        and movie_search.metadata is None
+        and requested_movie_id is None
+    ):
+        candidates = movie_search.candidates
+
+        if not candidates:
+            st.warning(
+                "No movie suggestions were found. Try another title or spelling."
+            )
+
+        elif len(candidates) == 1:
+            candidate = candidates[0]
+            st.info(f"Did you mean {candidate_label(candidate)}?")
+
+            if st.button(
+                "Use this movie and search",
+                key="confirm_single_movie",
+            ):
+                requested_movie_id = candidate.tmdb_id
+
+        else:
+            st.info("Please choose the movie you mean before searching showtimes.")
+
+            labels = {
+                candidate.tmdb_id: candidate_label(candidate)
+                for candidate in candidates
+            }
+
+            # Distinguish separate TMDb entries with identical display labels.
+            for candidate in candidates:
+                label = candidate_label(candidate)
+                if sum(candidate_label(other) == label for other in candidates) > 1:
+                    labels[candidate.tmdb_id] = f"{label} · TMDb {candidate.tmdb_id}"
+
+            def format_movie_choice(movie_id: int) -> str:
+                return labels[movie_id]
+
+            chosen_id = st.selectbox(
+                "Movie:",
+                options=list(labels),
+                index=None,
+                format_func=format_movie_choice,
+                key="movie_candidate_choice",
+                placeholder="Choose a title and year",
+            )
+
+            if (
+                st.button(
+                    "Use selected movie and search",
+                    key="confirm_movie_choice",
+                    disabled=chosen_id is None,
+                )
+                and chosen_id is not None
+            ):
+                requested_movie_id = chosen_id
+
+    if requested_movie_id is not None:
+        if not selected_cities:
+            st.error("🚫 Please select at least one city")
+            st.stop()
+
+        try:
+            with st.spinner("Loading the selected movie…"):
+                movie_search.metadata = TitleResolver().lookup_metadata_by_id(
+                    requested_movie_id
+                )
+            movie_search.selected_id = requested_movie_id
+            run_search = True
+        except MetadataUnavailableError as exc:
+            st.error(str(exc))
+            st.stop()
+
+    selected_movie = movie_search.metadata
+
+    if selected_movie is not None:
+        selected_candidate = next(
+            (
+                candidate
+                for candidate in movie_search.candidates
+                if candidate.tmdb_id == movie_search.selected_id
+            ),
+            None,
+        )
+
+        selected_label = (
+            candidate_label(selected_candidate)
+            if selected_candidate is not None
+            else selected_movie.german_title
+        )
+
+        st.caption(f"Selected movie: {selected_label}")
+
+        if len(movie_search.candidates) > 1 and st.button(
+            "Choose another suggested movie",
+            key="change_selected_movie",
+        ):
+            movie_search.metadata = None
+            movie_search.selected_id = None
+            st.session_state.pop("movie_candidate_choice", None)
+            st.rerun()
 
 # Main content area
-if search_button:
+# Main content area
+if run_search and selected_movie is not None:
     if not movie_title:
         st.error("\U0001f6ab Please enter a movie title")
     elif not selected_cities:
@@ -261,7 +430,7 @@ if search_button:
 
         with ThreadPoolExecutor(max_workers=3) as executor:
             futures = {
-                executor.submit(search_movie_in_city, city, movie_title): city
+                executor.submit(search_movie_in_city, city, selected_movie): city
                 for city in selected_cities
             }
 
@@ -284,7 +453,7 @@ if search_button:
         progress_bar.empty()
         status_text.empty()
 
-        st.subheader(f"Results for '{movie_title}'")
+        st.subheader(f"Results for '{selected_movie.german_title}'")
 
         if not results and errors:
             st.error("\U0001f6ab Could not retrieve results from any city")
@@ -327,7 +496,7 @@ if search_button:
                     for error in errors:
                         st.write(f"- {error}")
 
-else:
+elif not movie_search.searched:
     st.markdown(
         "Find original-version (OV / OmU) cinema showtimes across German cities."
     )
