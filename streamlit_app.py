@@ -4,7 +4,11 @@ Allows users to search for movies by English or German title, select multiple ci
 and view OV/OmU (original-version) cinema showtimes.
 """
 
+# Streamlit renders elements for their side effects; UI handles are optional.
+# pyright: reportUnusedCallResult=false
+
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from typing import cast
@@ -14,10 +18,18 @@ import httpx
 import streamlit as st
 
 from city_normalizer import CityNormalizer
+from demo_backend import DemoBackend
 from errors import MetadataUnavailableError
-from kino_agent import CinemaSchedule, build_kino_agent
+from kino_agent import build_kino_agent
 from logging_config import configure_logging
-from models import CinemaShowtime, MovieMetadata, ScrapeResult
+from models import (
+    CinemaSchedule,
+    CinemaShowtime,
+    LanguageVersion,
+    MovieCandidate,
+    MovieMetadata,
+    ScrapeResult,
+)
 from movie_selection import (
     MovieSearchState,
     candidate_label,
@@ -29,6 +41,14 @@ from title_resolver import TitleResolver
 configure_logging()
 logger = logging.getLogger(__name__)
 
+APP_MODE = os.getenv("KINO_MODE", "demo").strip().casefold()
+
+if APP_MODE not in {"demo", "live"}:
+    raise ValueError("KINO_MODE must be 'demo' or 'live'.")
+
+DEMO_MODE = APP_MODE == "demo"
+demo_backend = DemoBackend()
+
 # Page configuration
 st.set_page_config(
     page_title="OV/OmU Cinema Finder",
@@ -39,12 +59,56 @@ st.set_page_config(
 
 st.title("\U0001f3ac OV/OmU Cinema Finder")
 
+if st.session_state.get("_data_mode") != APP_MODE:
+    for state_key in (
+        "movie_search",
+        "movie_candidate_choice",
+        "city_selector",
+    ):
+        st.session_state.pop(state_key, None)
+
+    st.session_state["_data_mode"] = APP_MODE
+
+if DEMO_MODE:
+    st.warning(
+        "Interactive demo — all movies, cinemas, and showtimes are fictional. No live availability or ticket booking. No TMDb requests are made."
+    )
+
+    with st.expander("Demo searches to try", expanded=True):
+        st.markdown(
+            """
+- **The Last Lighthouse** — exact match; OV, OmU, and OmEU tabs.
+- **lighthouse** — multiple movie suggestions.
+- **orbit 3** — confirmation followed by an upcoming-release message.
+- **Winter Letters** — screenings in Berlin, none in the other demo cities.
+- **Paper Moons** — results with an incomplete-coverage warning.
+- **Yesterday's Lantern** — past-screening message.
+"""
+        )
+
 
 @st.cache_data(ttl=3600)
-def get_all_cities() -> list[str]:
-    """Cache city names, not an open HTTP client."""
+def get_all_cities(mode: str) -> list[str]:
+    """Cache city data separately for each deployment mode."""
+    if mode == "demo":
+        return demo_backend.get_city_names()
+
     with CityNormalizer() as normalizer:
         return normalizer.get_city_names()
+
+
+def get_movie_candidates(query: str) -> list[MovieCandidate]:
+    if DEMO_MODE:
+        return demo_backend.search_candidates(query)
+
+    return TitleResolver().search_candidates(query)
+
+
+def get_movie_metadata(movie_id: int) -> MovieMetadata:
+    if DEMO_MODE:
+        return demo_backend.lookup_metadata_by_id(movie_id)
+
+    return TitleResolver().lookup_metadata_by_id(movie_id)
 
 
 def search_movie_in_city(
@@ -52,6 +116,9 @@ def search_movie_in_city(
     selected_movie: MovieMetadata,
 ) -> CinemaSchedule:
     """Search using the confirmed movie, without resolving its title again."""
+    if DEMO_MODE:
+        return demo_backend.search_movie_in_city(city, selected_movie)
+
     try:
         with KinoDeClient(city_name=city) as client:
 
@@ -146,7 +213,7 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
                 st.markdown(f"### \U0001f4fd {cinema_name}")
 
             # Group by version with tabs
-            version_listings = {}
+            version_listings: dict[LanguageVersion, CinemaShowtime] = {}
             for listing in listings_for_cinema:
                 version = listing.language_version or "Unknown"
                 if version not in version_listings:
@@ -194,11 +261,7 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
                                         st.markdown(f"~~{time}~~")
                                     else:
                                         st.markdown(
-                                            f"<div style='background-color: #E8E8E8; "
-                                            "padding: 8px 12px; border-radius: 4px; "
-                                            "text-align: center; font-size: 14px; "
-                                            "font-weight: 500; color: black;'>"
-                                            f"{time}</div>",
+                                            f"<div style='background-color: #E8E8E8; padding: 8px 12px; border-radius: 4px; text-align: center; font-size: 14px; font-weight: 500; color: black;'>{time}</div>",
                                             unsafe_allow_html=True,
                                         )
 
@@ -206,7 +269,7 @@ def display_schedule(schedule: CinemaSchedule, city: str) -> None:
 
 
 def toggle_quick_city(city_name: str) -> None:
-    selected: list[str] = list(st.session_state.get("city_selector", []))
+    selected = list(cast(list[str], st.session_state.get("city_selector", [])))
 
     if city_name in selected:
         selected.remove(city_name)
@@ -222,13 +285,15 @@ with st.sidebar:
 
     movie_title = st.text_input(
         "Movie title (English or German):",
-        placeholder="e.g., Sense and Sensibility",
+        placeholder=(
+            "e.g., The Last Lighthouse" if DEMO_MODE else "e.g., Sense and Sensibility"
+        ),
     )
 
     st.subheader("Select Cities")
 
     try:
-        all_cities = get_all_cities()
+        all_cities = get_all_cities(APP_MODE)
 
         st.markdown("**Quick select:**")
         col1, col2, col3 = st.columns(3)
@@ -237,7 +302,7 @@ with st.sidebar:
         if "city_selector" not in st.session_state:
             st.session_state.city_selector = []
 
-        selected = st.session_state.city_selector
+        selected = cast(list[str], st.session_state["city_selector"])
 
         cities_config = [
             (col1, "Frankfurt", "Frankfurt am Main", "btn_frankfurt"),
@@ -259,19 +324,26 @@ with st.sidebar:
                     disabled=city_name not in all_cities,
                 )
 
-        st.markdown("**Or select multiple cities:**")
-        selected_cities = st.multiselect(
-            "Cities:",
-            options=all_cities,
-            key="city_selector",
-        )
+        if DEMO_MODE:
+            st.caption("Select one or more cities using the buttons above.")
+            selected_cities = list(cast(list[str], st.session_state["city_selector"]))
+        else:
+            st.markdown("**Or select multiple cities:**")
+            selected_cities = st.multiselect(
+                "Cities:",
+                options=all_cities,
+                key="city_selector",
+            )
 
     except ValueError, RuntimeError, httpx.HTTPError:
         st.error("The city list could not be loaded. Please try again later.")
         selected_cities = []
 
     search_button = st.button(
-        "\U0001f50d Search Showtimes", type="primary", use_container_width=True
+        "\U0001f50d Search Showtimes",
+        type="primary",
+        use_container_width=True,
+        key="search_showtimes",
     )
     query = movie_title.strip()
 
@@ -301,7 +373,7 @@ with st.sidebar:
         else:
             try:
                 with st.spinner("Finding movies…"):
-                    movie_search.candidates = TitleResolver().search_candidates(query)
+                    movie_search.candidates = get_movie_candidates(query)
                 movie_search.searched = True
             except MetadataUnavailableError as exc:
                 st.error(str(exc))
@@ -376,9 +448,7 @@ with st.sidebar:
 
         try:
             with st.spinner("Loading the selected movie…"):
-                movie_search.metadata = TitleResolver().lookup_metadata_by_id(
-                    requested_movie_id
-                )
+                movie_search.metadata = get_movie_metadata(requested_movie_id)
             movie_search.selected_id = requested_movie_id
             run_search = True
         except MetadataUnavailableError as exc:
@@ -413,7 +483,6 @@ with st.sidebar:
             st.session_state["movie_candidate_choice"] = None
             st.rerun()
 
-# Main content area
 # Main content area
 if run_search and selected_movie is not None:
     if not selected_cities:
@@ -455,13 +524,11 @@ if movie_search.results_title is not None:
 
     if selected_movie is None:
         st.info(
-            "These are the previous movie's results. "
-            "Choose and confirm another suggestion to replace them."
+            "These are the previous movie's results. Choose and confirm another suggestion to replace them."
         )
     elif not run_search:
         st.caption(
-            "Results from the last completed search. "
-            "Click Search Showtimes to refresh or apply city changes."
+            "Results from the last completed search. Click Search Showtimes to refresh or apply city changes."
         )
 
     results = movie_search.results

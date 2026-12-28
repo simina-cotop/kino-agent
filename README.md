@@ -2,6 +2,24 @@
 
 Find original-version (OV / OmU) cinema showtimes across German cities.
 
+## Interactive demo
+
+The app defaults to demo mode, using fictional movies, cinemas, and
+showtimes. No TMDb API key is required, and the demo makes no requests
+to TMDb or kino.de.
+
+```sh
+KINO_MODE=demo uv run streamlit run streamlit_app.py
+```
+
+Try "The Last Lighthouse", "lighthouse", or "orbit 3".
+Dates are generated relative to the current date.
+
+The demo illustrates the interface and application logic; it does not
+demonstrate live cinema coverage or availability.
+
+Live integration is separate and subject to data-provider permissions.
+
 ## Features
 
 - **Original-version filtering**: Shows OV, OmU, and OmEU screenings; German/dubbed and unknown-language screenings are excluded.
