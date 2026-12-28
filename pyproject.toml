@@ -3,6 +3,7 @@ name = "kino-agent"
 version = "0.1.0"
 description = "Find original-version (OV/OmU) cinema showtimes across German cities"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.14"
 dependencies = [
     "beautifulsoup4>=4.15.0",

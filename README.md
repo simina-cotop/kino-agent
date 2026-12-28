@@ -1,179 +1,254 @@
 # OV/OmU Cinema Finder
 
-Find original-version (OV / OmU) cinema showtimes across German cities.
+A Streamlit application for exploring original-version cinema showtimes
+across German cities.
 
-## Interactive demo
+The app runs in **demo mode by default**, using fictional movies, cinemas,
+and showtimes. No API key is needed to explore the interface.
 
-The app defaults to demo mode, using fictional movies, cinemas, and
-showtimes. No TMDb API key is required, and the demo makes no requests
-to TMDb or kino.de.
+## Features
+
+- **Multi-city searches:** Select Berlin, Frankfurt am Main, and Munich
+  using quick-select buttons.
+- **Movie suggestions:** Exact, unique titles search immediately.
+  Non-exact or ambiguous queries offer suggestions for confirmation.
+- **Language-version tabs:** Showtimes are grouped by city, cinema,
+  and language version.
+- **Clear outcomes:** Demonstrates available screenings, upcoming releases,
+  past screenings, no results, and incomplete cinema coverage.
+- **Persistent results:** Previous results remain visible while choosing
+  another suggested movie.
+- **Offline demo:** Movie suggestions, metadata, and showtimes are generated
+  locally without external API requests.
+
+### Cinema showtimes
+
+Results grouped by city and cinema, with separate tabs for OV, OmU,
+and OmEU screenings.
+
+![Demo search results for The Last Lighthouse in Frankfurt, showing language-version tabs and screening times](NewScreenshot1.png)
+
+### Interactive demo
+
+The starting screen includes city selection and example searches
+for exploring different scenarios.
+
+![Demo starting screen with city-selection buttons, example searches, and usage instructions](NewScreenshot2.png)
+
+All movies, cinemas, and showtimes shown are fictional.
+
+## Language versions
+
+| Label    | Meaning                                                      |
+| -------- | ------------------------------------------------------------ |
+| **OV**   | Original audio; no subtitles indicated                       |
+| **OmU**  | Original audio with subtitles; subtitle language unspecified |
+| **OmEU** | Original audio with English subtitles                        |
+
+Dubbed and unknown-language classifications are excluded from
+original-version results.
+
+## Getting started
+
+### Requirements
+
+- Python 3.14 or higher
+- [uv](https://docs.astral.sh/uv/getting-started/installation/)
+
+### Installation
+
+1. Clone the repository:
+
+   ```sh
+   git clone https://github.com/simina-cotop/kino-agent.git
+   cd kino-agent
+   ```
+
+2. Install dependencies, including development tools:
+
+   ```sh
+   uv sync --group dev
+   ```
+
+3. Start the demo:
+
+   ```sh
+   uv run streamlit run streamlit_app.py
+   ```
+
+4. Open the local URL displayed in the terminal.
+
+The app starts in demo mode by default. No `.env` file, TMDb account,
+or API key is required.
 
 ```sh
 KINO_MODE=demo uv run streamlit run streamlit_app.py
 ```
 
-Try "The Last Lighthouse", "lighthouse", or "orbit 3".
-Dates are generated relative to the current date.
+## Try the demo
 
-The demo illustrates the interface and application logic; it does not
-demonstrate live cinema coverage or availability.
+All demo film names, cinema names, identifiers, and schedules are synthetic.
+City names are real, but the displayed screenings are not.
 
-Live integration is separate and subject to data-provider permissions.
+| Search                | What it demonstrates                                         |
+| --------------------- | ------------------------------------------------------------ |
+| `The Last Lighthouse` | Exact match with OV, OmU, and OmEU tabs                      |
+| `lighthouse`          | Multiple movie suggestions                                   |
+| `orbit 3`             | Non-exact suggestion followed by an upcoming-release message |
+| `Winter Letters`      | Screenings in Berlin, but none in the other demo cities      |
+| `Paper Moons`         | Available screenings with an incomplete-coverage warning     |
+| `Yesterday's Lantern` | Past-screening message                                       |
 
-## Features
+Demo dates are generated relative to the current date. Schedules vary
+between cities and language versions.
 
-- **Original-version filtering**: Shows OV, OmU, and OmEU screenings; German/dubbed and unknown-language screenings are excluded.
-- **German release metadata**: Uses TMDb's German theatrical release dates when available.
-- **Clear search outcomes**:
-  - Shows available future original-version screenings.
-  - Identifies upcoming releases when a future German theatrical date is known.
-  - Reports historical screenings separately from searches with no listings.
-  - Warns when cinema coverage is incomplete or an external service fails.
+## How it works
 
-## What You'll See
+The interface uses movie candidates to identify the intended film, then
+passes selected metadata and cinema listings through a LangGraph workflow.
 
-- **OV**: Original audio, no subtitles indicated.
-- **OmU**: Original audio with subtitles; subtitle language not specified.
-- **OmEU**: Original audio with English subtitles.
+The workflow validates listings, handles retry decisions, filters
+original-version screenings, and classifies the result.
 
-A past release date does not prove that a movie's cinema run has ended.
-When no listings are available, the app reports what it found rather than
-assuming the movie is no longer showing everywhere.
+In demo mode, synthetic data replaces the external data sources.
+The same agent processes the demo listings.
 
-## Installation
+### Project structure
 
-### Prerequisites
+| File                 | Responsibility                                             |
+| -------------------- | ---------------------------------------------------------- |
+| `streamlit_app.py`   | Streamlit interface, interactions, and result rendering    |
+| `demo_backend.py`    | Synthetic movie candidates, metadata, and cinema schedules |
+| `movie_selection.py` | Movie-selection state and exact-match decisions            |
+| `kino_agent.py`      | Validation, retries, filtering, and result classification  |
+| `models.py`          | Pydantic models shared between components                  |
+| `title_resolver.py`  | TMDb candidate search and movie-metadata integration       |
+| `scrapers.py`        | kino.de cinema-listing integration                         |
+| `city_normalizer.py` | City-name normalization for the live integration           |
+| `errors.py`          | Domain-specific exceptions                                 |
+| `logging_config.py`  | Logging configuration                                      |
+| `tests/`             | Offline automated tests, including a demo app test         |
 
-- Python 3.14 or higher
-- `uv` package manager ([install here](https://docs.astral.sh/uv/getting-started/installation/))
+### Technology
 
-### Setup
+- **Streamlit** for the interface
+- **LangGraph** for the processing workflow
+- **Pydantic** for data validation
+- **HTTPX** for external HTTP integrations
+- **pytest**, **Pyright**, and **Ruff** for testing and code quality
+- **uv** for dependency management
 
-1. Clone or download the repository:
+## Development
 
-   ```bash
-   git clone https://github.com/simina-cotop/kino-agent.git
-   cd kino-agent
-   ```
+### Install dependencies
 
-2. Install dependencies:
-   `uv sync`
-
-3. Get a free TMDb API key at [themoviedb.org/settings/api](https://themoviedb.org/settings/api)
-   - Create a free account
-   - Request an API key (free tier available)
-
-4. Create a `.env` file in the project root:
-
-   ```dotenv
-   TMDB_API_KEY=your_api_key_here
-   ```
-
-   Keep this file private and do not commit your API key.
-
-## Running the App
-
-```bash
-uv run streamlit run streamlit_app.py
+```sh
+uv sync --group dev
 ```
 
-## Usage
+### Set up pre-commit hooks
 
-1. **Enter an exact German, English, or original movie title**
-   - Capitalization and punctuation differences are ignored.
-   - Similar titles and typos are not automatically substituted.
-   - Movies with identical titles may be rejected as ambiguous; year/movie selection is not yet supported.
+Install the Git hooks once after cloning the repository:
 
-2. **Select cities** where you want to find showtimes
-   - Use quick-select buttons for Frankfurt, Berlin, or Munich
-   - Or use the multi-select dropdown for cities currently available through kino.de
-   - Select multiple cities to search in parallel
+```sh
+uv run pre-commit install
+```
 
-3. **Click "Search Showtimes"** to find original-version cinemas
+The hooks run automatically when you create a commit. Some hooks may modify
+files; review and stage those changes before committing again.
 
-4. **Review results** organized by city and cinema
-   - Each cinema shows available OV/OmU showtimes
-   - Tabs separate original-version and subtitled versions
-   - Click cinema names to visit their kino.de pages
-   - Past showtimes are shown with strikethrough
+To run the hooks against all files manually:
 
-## Architecture
-
-### Data Flow
-
-The agent looks up movie metadata, retrieves city cinema listings through `KinoDeClient`, validates the results, and filters original-version screenings before returning them to the Streamlit UI.
-
-The title resolver maps exact German, English, or original titles to German cinema titles without automatically substituting similar movies.
-
-### Key Components
-
-- `streamlit_app.py`: Web interface built with Streamlit
-- `kino_agent.py`: LangGraph pipeline for data validation and filtering
-- `scrapers.py`: kino.de API client for fetching live showtimes
-- `title_resolver.py`: Exact title resolution and TMDb German theatrical release metadata
-- `city_normalizer.py`: Fuzzy city name matching (cities available through kino.de)
-- `models.py`: Pydantic data models for type safety
-
-### Technology Stack
-
-- Streamlit: Web UI framework
-- LangGraph: Agentic workflow orchestration
-- Pydantic: Data validation
-- httpx: HTTP client
-- TMDb API: Movie metadata and release dates
-- kino.de APIs: German cinema showtimes
-
-## Testing & CI/CD
-
-```bash
-uv run pytest -q
-uv run pyright
-uv run ruff check .
+```sh
 uv run pre-commit run --all-files
 ```
 
-- GitHub Actions workflows run on every push
+### Run checks
 
-## Limitations & Notes
+```sh
+uv run ruff format --check .
+uv run ruff check .
+uv run pyright
+uv run pytest -q
+```
 
-- **Coverage**: Only searches German cinemas (via kino.de)
-- **Language versions**: Only OV, OmU, and OmEU are shown; dubbed and unknown-language screenings are excluded
-- **Data freshness**: Showtimes are fetched live from kino.de
-- **Timezone**: All times are converted to Europe/Berlin
+### Apply formatting
+
+```sh
+uv run ruff format .
+```
+
+### Test the demo
+
+```sh
+uv run pytest tests/test_demo_backend.py -q
+```
+
+The test suite uses synthetic data and mocked responses rather than
+requiring real API credentials. Demo tests block HTTPX requests to detect
+unexpected external access.
+
+## Contributing
+
+Contributions, bug reports, and suggestions are welcome.
+
+- Use demo mode for development and UI testing.
+- Describe reproduction steps and expected behavior when reporting a bug.
+- Add or update tests for behavior changes.
+- Run the formatting, linting, type-checking, and test commands before
+  opening a pull request.
+- Never commit API keys, `.env` files, or `.streamlit/secrets.toml`.
+- Use synthetic data or mocked responses in tests, not captured credentials
+  or production-data dumps.
+
+For larger changes, please open an issue to discuss the approach first.
+
+## External integrations
+
+The repository also contains integration code for TMDb movie metadata
+and kino.de cinema listings. These integrations are not used in demo mode.
+
+Use of external services and their data is governed by the respective
+providers' terms, permissions, attribution requirements, and usage limits.
+The project's code licence does not grant rights to third-party data
+or services.
+
+## Limitations
+
+- The demo does not provide real cinema availability or ticket booking.
+- The demo searches a small, predefined fictional movie catalogue.
+- It demonstrates application behavior, not live-data coverage or freshness.
+- Results refresh when a search is run; they do not automatically update
+  as time passes.
+- For live integrations, cinema matching currently relies on German movie
+  titles and cannot fully distinguish identical-title remakes.
+- A past release date alone does not establish that a film's cinema run
+  has ended.
 
 ## Troubleshooting
 
-### TMDb is not configured or metadata is unavailable
+### A real movie is not found
 
-- Make sure `.env` exists in the project root and contains `TMDB_API_KEY`.
-- Verify that your TMDb API key is valid.
-- Restart the app after changing environment variables.
-- For deployment, configure the key through the hosting platform's secret management.
-- The offline test suite does not require a real TMDb API key.
+Demo mode only searches the fictional catalogue listed above.
+Try `The Last Lighthouse`, `lighthouse`, or `orbit 3`.
 
-### Movie not found or title is ambiguous
+### The app asks for an API key
 
-- Try the exact German, English, or original title.
-- Similar titles are deliberately not selected automatically.
-- Movies with identical titles cannot currently be distinguished through a year/movie selector.
+The demo does not require one. Check whether `KINO_MODE=live` is set
+in your environment or `.env` file. Remove that setting, stop Streamlit,
+and restart:
 
-### "No OV/OmU screenings found"
+```sh
+uv run streamlit run streamlit_app.py
+```
 
-- The movie may only have dubbed versions in that city
-- Try other cities
-- Wait for more showtimes to be released
+### Previously displayed showtimes have not changed
+
+Results are retained across interface interactions. Click
+**Search Showtimes** to refresh them or apply a new city selection.
 
 ## License
 
-MIT License. See LICENSE file for details. TODO
+The project code is available under the [MIT License](LICENSE).
 
-## Acknowledgments
-
-- kino.de for German cinema data
-- The Movie Database (TMDb) for movie metadata
-- Streamlit for the web framework
-- LangGraph for agentic workflows
-
----
-
-**Last updated**: December 2026
+Third-party dependencies, services, data, and branding remain subject to their respective licences and terms.
